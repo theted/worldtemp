@@ -23,9 +23,11 @@ fetches nothing it already has.
 | | |
 |---|---|
 | drag | rotate |
-| scroll | zoom |
+| scroll / pinch / `+` and `−` buttons | zoom |
+| crosshair button | reset the globe to the opening view |
 | hover | read the temperature, and the sunrise/sunset, under the cursor |
 | slider / `←` `→` | scrub the year (hold `shift` for whole months) |
+| month name / chevrons | jump to the middle of a month / step one month |
 | `space` | play / pause |
 | speed slider / `[` `]` | playback rate, 0.25× to 4× |
 | `r` | toggle the colour scale between relative and absolute |
@@ -33,16 +35,18 @@ fetches nothing it already has.
 | `b` | toggle country borders |
 | `o` | toggle ocean colouring (off shows the flat sea tone last picked) |
 | `d` | switch between temperature and daylight |
+| focus button / `Esc` | hide the controls / return to the atlas |
 
-Everything configurable lives behind the cog in the top-right corner: which **field** is drawn
-(temp, the monthly climatology, or daylight, the hours between sunrise and sunset), which **scale**
-(absolute or relative), which **palette**, how the **sea** is drawn (colour-mapped, or a flat blue
-or grey, or glass you can see the far side of the planet through), which **layers**, how many
-**stars** — with an **about** section at the bottom naming every data source. The console along the bottom keeps
-only the two things you read continuously — what the colours mean, and when — and its caption states
-the two facts the moved controls used to imply.
+Switch between **Temperature** (the monthly climatology) and **Daylight** (hours between sunrise
+and sunset) at the top. The legend on the left shows the units and whether the scale is relative
+or absolute. On narrow screens it runs horizontally above the timeline instead. The controls fade
+when idle; move towards a control, tap the globe or use the keyboard to bring them back. Focus mode
+keeps them hidden until you use the top-right button or `Esc`. Hover readings work in both modes.
 
-Under the scrubber, on the same three-column grid, is the playback rate. It is a log scale — one
+**Settings** holds the scale, palette, ocean style (colour-mapped, blue, grey or glass), map layers,
+playback speed and star count. The About section at the bottom names every data source.
+
+Playback speed uses a log scale — one
 full year in twelve seconds at 1×, four times that at each end — so half speed and double speed sit
 the same distance either side of centre, with a detent on 1× because otherwise landing exactly on it
 is luck. A year that takes 48 seconds is long enough to watch the monsoon arrive; one that takes
@@ -176,8 +180,8 @@ the limb.
 
 **The legend cannot drift.** [`src/ramp.ts`](src/ramp.ts) defines the colour stops once and exports
 them both as a GL lookup texture and as a CSS gradient. The renderer runs with output colour
-conversion disabled, so the authored sRGB bytes reach the framebuffer untouched and the bar under
-the globe is the same colour as the globe, not merely close to it.
+conversion disabled, so the authored sRGB bytes reach the framebuffer untouched and the legend
+is the same colour as the globe, not merely close to it.
 
 **Land and sea are told apart by the mask, not by an extra asset.** The land mask has always been in
 the texture's green channel; the shader now uses it to recess the ocean very slightly and to derive
@@ -194,10 +198,9 @@ resolution-independent — and it is cheap here, because the whole world is only
 They are drawn twice, a dark wider pass under a bright narrower one, so a single line colour stays
 legible over a ramp running from near-black violet to pale gold.
 
-**The scale follows the view.** In relative mode the ramp is windowed to the hottest and coldest
-thing currently on screen, for the currently selected point in the year. Zoomed out over the whole
-globe that barely matters; zoomed into the Sahara in July it is the difference between flat orange
-and being able to see the Ahaggar massif, the Sahel gradient and the Canary upwelling.
+**The scale follows the view.** Relative mode stretches the ramp between the 5th and 95th
+percentiles of the visible samples. This gives regional differences more contrast. Values beyond
+the window share the endpoint colours, but hovering still shows the underlying reading.
 
 [`src/exposure.ts`](src/exposure.ts) measures this by casting a fixed 48 × 28 grid of rays *through
 the screen* rather than walking the data grid over the visible region. That choice is the whole

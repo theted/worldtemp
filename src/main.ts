@@ -15,7 +15,7 @@ function fail(message: string, detail: unknown) {
   root!.innerHTML = `
     <div class="grid h-full place-items-center p-8 text-center">
       <div class="max-w-md">
-        <p class="text-[11px] tracking-[0.3em] text-haze">WORLDTEMP</p>
+        <p class="brand justify-center">Worldtemp</p>
         <p class="mt-4 text-sm text-chalk">${message}</p>
         <p class="mt-2 text-[11px] text-haze">${String(detail)}</p>
       </div>
@@ -69,7 +69,10 @@ async function start() {
   // Decoding twelve 2160×1080 PNGs takes a moment; say so rather than showing an empty void.
   const splash = document.createElement('div');
   splash.className = 'grid h-full place-items-center';
-  splash.innerHTML = `<p class="text-[10px] tracking-[0.3em] text-haze animate-pulse">LOADING CLIMATOLOGY</p>`;
+  splash.innerHTML = `<div role="status">
+    <p class="brand">Worldtemp</p>
+    <p class="label mt-4 text-center motion-safe:animate-pulse">Loading climatology</p>
+  </div>`;
   root!.appendChild(splash);
 
   // The manifest first, because it names the cache generation everything else is fetched through.

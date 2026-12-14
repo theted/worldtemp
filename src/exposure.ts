@@ -62,8 +62,8 @@ const SAMPLES_Y = 28;
 /** Below this many hits the globe is basically off screen; keep the last good window. */
 const MIN_HITS = 24;
 
-/** Trim this fraction off each tail, so a few stray rays can't define the scale. */
-const TAIL = 0.012;
+/** Stretch the central 90% of visible samples across the ramp for stronger regional contrast. */
+const TAIL = 0.05;
 
 /** Smoothing time constant, seconds. Long enough to feel settled, short enough to feel responsive. */
 const TAU = 0.3;

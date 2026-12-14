@@ -322,14 +322,8 @@ const MODE_TAU = 0.3;
 /** Where the globe is facing on a first visit: central Europe, tilted to keep the Med in frame. */
 const OPENING_LON = 15;
 const OPENING_LAT = 45;
-
-/**
- * How much of the narrower field of view the globe fills on load.
- *
- * Below 1 the sphere sits inside the frame with margin; nudging it up pulls the camera in, which is
- * what makes the opening view read as "looking at Europe" rather than "looking at a planet".
- */
 const OPENING_FILL = 0.92;
+const ZOOM_TAU = 0.15;
 
 /**
  * The opening move: the globe eases in from further out, so the page arrives at Europe rather
@@ -405,6 +399,8 @@ export interface Globe {
   readonly hoverClient: { readonly x: number; readonly y: number };
   /** Camera position, for persistence. */
   readonly cameraPosition: THREE.Vector3;
+  zoom(direction: 'in' | 'out'): void;
+  resetView(): void;
   dispose(): void;
 }
 
@@ -433,33 +429,31 @@ export function createGlobe(
   const { tMin, tMax } = field.meta;
   const scene = new THREE.Scene();
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   const pixelRatio = Math.min(devicePixelRatio, 2);
   renderer.setPixelRatio(pixelRatio);
   // Output conversion off: the ramps hold authored sRGB bytes and reach the framebuffer untouched,
   // so the globe and the CSS legend are the same colours rather than merely similar ones. Nothing
   // is lost by skipping linear-space maths here, because nothing is lit.
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-  renderer.setClearColor(0x07090d, 1);
-  renderer.domElement.className = 'block h-full w-full touch-none';
+  renderer.domElement.className = 'sky block h-full w-full touch-none';
   container.appendChild(renderer.domElement);
 
   const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
-  let framed = false;
   if (options.camera) {
     camera.position.fromArray(options.camera);
-    framed = true; // a restored view is the user's, not ours to re-fit
   } else {
-    // Only the direction matters here; frameGlobe sets the distance once the viewport is known.
+    // Only the direction matters until the viewport is measured.
     lonLatToVec3(OPENING_LON, OPENING_LAT, 1, camera.position);
   }
 
+  // OrbitControls damps rotation but applies each dolly immediately. Keep its target intact so
+  // successive wheel, pinch and button inputs accumulate while the rendered view catches up.
+  const view = camera.clone();
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  // Lower than it was: the delta decays more slowly, so a flick keeps gliding instead of arriving
-  // and stopping. Paired with the rubber band below, movement reads as momentum rather than input.
-  controls.dampingFactor = 0.032;
-  controls.rotateSpeed = 0.42;
+  controls.dampingFactor = 0.025;
+  controls.rotateSpeed = 0.46;
   controls.minPolarAngle = POLAR_HARD;
   controls.maxPolarAngle = Math.PI - POLAR_HARD;
   controls.enablePan = false;
@@ -467,14 +461,10 @@ export function createGlobe(
   // OrbitControls clamps the radius inside its own update(), so anything tighter here would flatten
   // the overshoot before the spring ever saw it.
   controls.minDistance = DIST_MIN - 0.12;
-  controls.maxDistance = DIST_MAX + 0.7;
   controls.zoomSpeed = 0.7;
 
-  /** Distance at which the globe sits framed. The intro eases in to it; the spring defends it. */
-  // Clamped because a restored camera can be anywhere the old one was, including partway through
-  // an intro that was saved before it finished: the intro would then set off from that distance
-  // times INTRO_FROM, and settle outside the stops it is meant to arrive within.
-  let settledDist = THREE.MathUtils.clamp(camera.position.length() || 2.6, DIST_MIN, DIST_MAX);
+  /** Target of the opening move, set when the viewport is measured. */
+  let settledDist = 0;
   /** 0→1 across the opening move. Reaching 1 hands the distance back to the controls. */
   let intro = 0;
   /** Radial velocity carried by the rubber band, in world units per second. */
@@ -639,23 +629,10 @@ export function createGlobe(
   let viewW = 1;
   let viewH = 1;
 
-  /**
-   * Pulls the camera back until the globe fits whichever axis is tighter.
-   *
-   * A fixed distance can't work: at 38° vertical the sphere overflows a short window entirely. This
-   * solves for the distance at which a unit sphere subtends the narrower field of view, times a
-   * margin that leaves the poles clear of the console below.
-   */
-  const frameGlobe = () => {
-    const fovV = THREE.MathUtils.degToRad(camera.fov);
-    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * camera.aspect);
-    settledDist = 1 / Math.sin(Math.min(fovV, fovH) / 2) / OPENING_FILL;
-    // Applied unconditionally even though the intro overwrites it on every frame it runs. The
-    // camera starts life at radius 1 — on the surface — and a viewer who grabs the globe before
-    // the first frame ends the intro before it has written anything, so there has to be a sane
-    // distance standing here already.
-    camera.position.setLength(settledDist);
-  };
+  let focalLength = 0;
+  let fitDistance = 0;
+  let maxDistance = DIST_MAX;
+  let skyRadius = 0;
 
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container;
@@ -664,13 +641,24 @@ export function createGlobe(
     viewW = w;
     viewH = h;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    view.aspect = w / h;
+    view.updateProjectionMatrix();
+    focalLength = h / (2 * Math.tan(THREE.MathUtils.degToRad(view.fov / 2)));
+    const radius = Math.min(w, h) * OPENING_FILL / 2;
+    const distance = intro < 1 ? settledDist : camera.position.length();
+    const wasFit = fitDistance === 0 ? !options.camera : Math.abs(distance - fitDistance) < 0.001;
+    fitDistance = Math.hypot(1, focalLength / radius);
+    maxDistance = Math.max(DIST_MAX, fitDistance * 1.25);
+    controls.maxDistance = maxDistance + 0.7;
     // Screen-space line width needs drawing-buffer pixels, not CSS pixels.
     countries?.setResolution(w * pixelRatio, h * pixelRatio);
-    if (!framed) {
-      frameGlobe();
-      framed = true;
+    if (wasFit) {
+      settledDist = fitDistance;
+      camera.position.setLength(settledDist);
+      view.position.copy(camera.position);
+    } else if (intro === 0) {
+      // A saved view can be partway through the intro or beyond the new viewport's zoom stops.
+      settledDist = THREE.MathUtils.clamp(camera.position.length(), DIST_MIN, maxDistance);
     }
   };
   const observer = new ResizeObserver(resize);
@@ -719,6 +707,22 @@ export function createGlobe(
     },
     get cameraPosition() {
       return camera.position;
+    },
+    zoom(direction) {
+      intro = 1;
+      if (direction === 'in') controls.dollyIn(0.84);
+      else controls.dollyOut(0.84);
+    },
+    resetView() {
+      intro = 1;
+      distVel = polarVel = 0;
+      // Flush any damping left by a flick before restoring the opening direction.
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+      lonLatToVec3(OPENING_LON, OPENING_LAT, fitDistance, camera.position);
+      controls.update();
+      view.position.copy(camera.position);
     },
     dispose() {
       cancelAnimationFrame(raf);
@@ -806,15 +810,16 @@ export function createGlobe(
     if (intro < 1) {
       intro = Math.min(1, intro + dt / INTRO_SECONDS);
       camera.position.setLength(settledDist * INTRO_FROM ** (1 - easeOutQuint(intro)));
+      view.position.copy(camera.position);
     } else {
       // Rubber band. `over` is signed, so one expression handles both stops: positive pushes the
       // camera back out of the globe, negative pulls it back in from the void.
       const d = camera.position.length();
-      const over = d < DIST_MIN ? DIST_MIN - d : d > DIST_MAX ? DIST_MAX - d : 0;
+      const over = d < DIST_MIN ? DIST_MIN - d : d > maxDistance ? maxDistance - d : 0;
       if (over !== 0 || Math.abs(distVel) > 1e-4) {
         distVel += (over * SPRING_K - distVel * SPRING_D) * dt;
         camera.position.setLength(
-          THREE.MathUtils.clamp(d + distVel * dt, DIST_MIN - 0.12, DIST_MAX + 0.7),
+          THREE.MathUtils.clamp(d + distVel * dt, controls.minDistance, controls.maxDistance),
         );
       }
 
@@ -833,14 +838,22 @@ export function createGlobe(
         camera.position.setFromSpherical(orbit);
         camera.lookAt(controls.target);
       }
+
+      // Interpolate in log distance like the intro, with the same glide at any frame rate.
+      const target = camera.position.length();
+      const ratio = view.position.length() / target;
+      view.position.copy(camera.position);
+      if (Math.abs(ratio - 1) > 1e-5) view.position.multiplyScalar(ratio ** Math.exp(-dt / ZOOM_TAU));
     }
+    view.quaternion.copy(camera.quaternion);
+    view.updateMatrixWorld();
 
     modeBlend += ((api.relative ? 1 : 0) - modeBlend) * ease;
 
     // Skip the measurement only when relative mode is both off and fully faded out; keeping it
     // running the instant the toggle flips means the window is already converging as it fades in.
     if (modeBlend > 0.001 || api.relative) {
-      const measured = exposure.update(camera, api.month, dt, spec, !api.ocean);
+      const measured = exposure.update(view, api.month, dt, spec, !api.ocean);
       shown.lo = spec.min + (measured.lo - spec.min) * modeBlend;
       shown.hi = spec.max + (measured.hi - spec.max) * modeBlend;
     } else {
@@ -853,14 +866,15 @@ export function createGlobe(
     uniforms.uHi.value = (shown.hi - spec.min) / fullSpan;
     uniforms.uZero.value = zeroPosition(shown.lo, shown.hi, spec.pivot);
 
-    labels?.update(camera, viewW, viewH, api.labels);
+    const radius = Math.round(focalLength / Math.sqrt(view.position.lengthSq() - 1));
+    labels?.update(view, viewW, viewH, radius, api.labels);
 
     if (pointerActive) {
       // Intersected analytically rather than against the mesh. `intersectObject` tests every
       // triangle -- there is no BVH on a plain Mesh -- so it cost a few thousand tests a frame at
       // the old tessellation and over a million at the new one, for a shape whose intersection is
       // a quadratic. Same maths as the auto-exposure sampler, and exact rather than tessellated.
-      raycaster.setFromCamera(pointer, camera);
+      raycaster.setFromCamera(pointer, view);
       const o = raycaster.ray.origin;
       const d = raycaster.ray.direction;
       const b = o.dot(d);
@@ -873,7 +887,12 @@ export function createGlobe(
       }
     }
 
-    renderer.render(scene, camera);
+    // The halo is behind the canvas pixels, never blended into the data ramp.
+    if (radius !== skyRadius) {
+      skyRadius = radius;
+      renderer.domElement.style.setProperty('--radius', `${radius}px`);
+    }
+    renderer.render(scene, view);
   };
   raf = requestAnimationFrame(tick);
 

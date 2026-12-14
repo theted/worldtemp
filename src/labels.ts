@@ -15,13 +15,13 @@ import type { CountryAnchor } from './countries';
  */
 
 /** Below this on-screen radius a country is too small for its name to mean anything. */
-const MIN_PIXEL_RADIUS = 18;
+const MIN_PIXEL_RADIUS = 26;
 
 /** Hard cap, so a wide view can't turn into a wall of text. */
 const MAX_VISIBLE = 44;
 
-const PAD_X = 7;
-const PAD_Y = 3;
+const PAD_X = 12;
+const PAD_Y = 7;
 
 interface Slot {
   anchor: CountryAnchor;
@@ -40,6 +40,7 @@ export interface Labels {
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
+    radius: number,
     enabled: boolean,
   ): void;
   dispose(): void;
@@ -83,6 +84,7 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
+    globeRadius: number,
     enabled: boolean,
   ) => {
     if (!enabled) {
@@ -94,11 +96,6 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
     }
     wasEnabled = true;
     frameId++;
-
-    // Vector3.project reads camera.matrixWorldInverse, which the renderer only refreshes inside
-    // render(). Labels are positioned before that, so without this they would trail the camera by a
-    // frame -- and on the very first frame project against a matrix that was never computed at all.
-    camera.updateMatrixWorld();
 
     const camDist = camera.position.length();
     camDir.copy(camera.position).divideScalar(camDist);
@@ -120,6 +117,11 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
       const x = (projected.x * 0.5 + 0.5) * width;
       const y = (-projected.y * 0.5 + 0.5) * height;
       if (x < -60 || x > width + 60 || y < -20 || y > height + 20) continue;
+
+      // The anchor can be visible even when the far corner of the name hangs out in space.
+      const dx = Math.abs(x - width / 2) + s.w / 2;
+      const dy = Math.abs(y - height / 2) + s.h / 2;
+      if (dx * dx + dy * dy > globeRadius * globeRadius) continue;
 
       s.x = x;
       s.y = y;
