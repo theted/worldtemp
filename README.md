@@ -3,6 +3,8 @@
 An interactive 3D globe of average monthly temperature. Scrub through the year and watch the
 seasons move across the planet.
 
+![The globe in mid-January, turned to Asia: Siberia deep purple at 35 below, the tropics pale yellow, a hover readout of 24.9 °C over southern India, and the colour legend and year scrubber along the bottom](docs/screenshot.webp)
+
 Everything is served from disk. Once the page has loaded there are no network requests at all.
 
 ```bash
