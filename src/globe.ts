@@ -401,6 +401,8 @@ export interface Globe {
   readonly palettePair: { from: Palette; to: Palette };
   /** Latest cursor position on the globe, or null when the pointer is off it. */
   readonly hover: { lon: number; lat: number } | null;
+  /** Page position of that reading (cursor, or the last tap on a touch screen). */
+  readonly hoverClient: { readonly x: number; readonly y: number };
   /** Camera position, for persistence. */
   readonly cameraPosition: THREE.Vector3;
   dispose(): void;
@@ -582,17 +584,54 @@ export function createGlobe(
   let hover: { lon: number; lat: number } | null = null;
   let pointerActive = false;
 
-  const onPointerMove = (e: PointerEvent) => {
+  /** Where on the page the readout belongs: the cursor, or the last tap. */
+  const hoverClient = { x: 0, y: 0 };
+  const aim = (e: PointerEvent) => {
     const r = renderer.domElement.getBoundingClientRect();
     pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    hoverClient.x = e.clientX;
+    hoverClient.y = e.clientY;
     pointerActive = true;
   };
-  const onPointerLeave = () => {
+  // A finger is not a hovering cursor: its moves are drags (they rotate the globe) and it "leaves"
+  // the moment it lifts, which would end the readout as it starts. So touch reads on a tap instead,
+  // and the reading stays until the next tap.
+  const TAP_SLOP_PX = 8;
+  const TAP_MAX_MS = 500;
+  const touches = new Map<number, { x: number; y: number; t: number; multi: boolean }>();
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    // A second finger makes it a pinch, for every finger on the glass.
+    const multi = touches.size > 0;
+    if (multi) touches.forEach((t) => (t.multi = true));
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), multi });
+  };
+  const onPointerUp = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    const down = touches.get(e.pointerId);
+    touches.delete(e.pointerId);
+    if (!down || down.multi) return;
+    const tap =
+      Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_SLOP_PX && performance.now() - down.t < TAP_MAX_MS;
+    if (tap) aim(e);
+  };
+  const onPointerCancel = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return;
+    aim(e);
+  };
+  const onPointerLeave = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return;
     pointerActive = false;
     hover = null;
   };
   renderer.domElement.addEventListener('pointermove', onPointerMove);
   renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+  renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  renderer.domElement.addEventListener('pointerup', onPointerUp);
+  renderer.domElement.addEventListener('pointercancel', onPointerCancel);
 
   // ---------------------------------------------------------------------------------------------
   // resize + loop
@@ -675,6 +714,9 @@ export function createGlobe(
     get hover() {
       return hover;
     },
+    get hoverClient() {
+      return hoverClient;
+    },
     get cameraPosition() {
       return camera.position;
     },
@@ -683,6 +725,9 @@ export function createGlobe(
       observer.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       controls.dispose();
       sphere.geometry.dispose();
       material.dispose();
