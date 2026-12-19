@@ -583,7 +583,13 @@ export function mountUi(
   document.fonts?.ready.then(layoutSegs).catch(() => {});
 
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement && e.key !== ' ') return;
+    // Browser and OS chords (Ctrl+R reload, Cmd+D bookmark, Alt+←) are not ours to answer.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Typing into a field is not a shortcut either (Space keeps working over the range sliders).
+    const t = e.target;
+    if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+    if (t instanceof HTMLElement && t.isContentEditable) return;
+    if (t instanceof HTMLInputElement && e.key !== ' ') return;
     // Every shortcut below changes something the console displays. Showing it is how the
     // keyboard user sees that the key landed.
     nudgeChrome();
@@ -790,8 +796,9 @@ export function mountUi(
     // Keep the card inside the viewport, flipping side and lifting it clear of the pointer.
     const w = tip.offsetWidth;
     const hgt = tip.offsetHeight;
-    const left = px + 18 + w > innerWidth ? px - 18 - w : px + 18;
-    const top = Math.min(Math.max(py - hgt / 2, 8), innerHeight - hgt - 8);
+    const { x: hx, y: hy } = globe.hoverClient;
+    const left = hx + 18 + w > innerWidth ? hx - 18 - w : hx + 18;
+    const top = Math.min(Math.max(hy - hgt / 2, 8), innerHeight - hgt - 8);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
   };
