@@ -1,450 +1,631 @@
 @import 'tailwindcss';
 
-/*
- * Scientific dark: the globe is the only source of light on the page, so every surface around it
- * stays near-black and every label sits well below it in contrast. Type is monospace and tracked
- * out, which suits a readout and keeps numbers from shifting width as they tick.
- *
- * The font stack is deliberately system-only. Everything else here is served locally, and pulling
- * a web font would be the one request that stops this working offline.
- */
 @theme {
-  --font-mono:
-    ui-monospace, 'SF Mono', SFMono-Regular, 'JetBrains Mono', 'Fira Code', Menlo, Consolas,
-    'Liberation Mono', monospace;
-
-  --color-ink: #07090d;
-  --color-panel: #0d1117;
-  --color-edge: #1e2733;
-  --color-haze: #7d8896;
-  --color-chalk: #dbe3ec;
-
-  /* One easing for every control, so the chrome moves as a single mechanism. */
+  --color-ink: #080a14;
+  --color-panel: #141824;
+  --color-edge: #ffffff24;
+  --color-haze: #aeb5c9;
+  --color-chalk: #f5f6fc;
+  --color-accent: #ff9874;
   --ease-ui: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @layer base {
-  html,
   body {
-    height: 100%;
-    background: var(--color-ink);
     color: var(--color-chalk);
-    font-family: var(--font-mono);
+    font-family: system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button {
+    cursor: pointer;
+    transition: color 160ms, background-color 160ms, scale 160ms;
+  }
+
+  button:active {
+    scale: 0.96;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+
+  svg {
+    width: 1.2rem;
+    height: 1.2rem;
   }
 }
 
-@layer components {
-  /*
-   * The panels float over a globe that runs from near-black ocean to near-white ice, so a single
-   * flat tint cannot hold. Three things together make them read as one dark glass:
-   *   - a vertical gradient, so the surface has a direction and does not look like a decal;
-   *   - a mostly-opaque tint, because the globe runs to full-brightness gold and glass thin enough
-   *     to be pretty over the ocean turns the 9px legend type unreadable over the Sahara;
-   *   - a one-pixel inset highlight along the top edge, which is what actually sells "glass" —
-   *     it reads as light catching a bevel rather than as a border.
-   */
-  .panel {
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-panel) 90%, transparent) 0%,
-      color-mix(in srgb, #05070b 94%, transparent) 100%
-    );
-    border: 1px solid var(--color-edge);
-    backdrop-filter: blur(24px) saturate(115%);
-    -webkit-backdrop-filter: blur(24px) saturate(115%);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.065),
-      0 20px 44px -14px rgba(0, 0, 0, 0.8),
-      0 2px 10px -4px rgba(0, 0, 0, 0.6);
-  }
-
-  .label {
-    font-size: 0.625rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--color-haze);
-  }
+#app {
+  --gutter: 32px;
+  --inset: 26px;
+  --button: 42px;
 }
 
-/*
- * Popover. Hidden with `visibility` rather than `display`, for two reasons: it can be animated,
- * and — less obviously — the box stays measurable while closed, which is what lets the segmented
- * controls inside it position their indicator before they are ever shown.
- *
- * The visibility transition is delayed by the length of the others so the panel stays hittable
- * until it has finished fading out, then goes inert in one step.
- */
-.pop {
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-8px) scale(0.97);
-  transform-origin: top right;
-  /* It scrolls once taller than the viewport, and the default track would be the brightest thing in it. */
-  scrollbar-width: thin;
-  scrollbar-color: rgba(219, 227, 236, 0.18) transparent;
-  transition:
-    opacity 150ms ease,
-    transform 240ms var(--ease-ui),
-    visibility 0s linear 240ms;
+.sky {
+  cursor: grab;
+  background: radial-gradient(circle var(--radius, 0px),
+    #101324 96%, #6362ab 99.8%, #343668 101%, #1c2040 106%, #101329 117%,
+    #0b0d1c 142%, var(--color-ink) 185%);
 }
 
-.pop[data-open='true'] {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  transition-delay: 0s, 0s, 0s;
+.sky:active {
+  cursor: grabbing;
 }
 
-/*
- * The chrome withdraws when you are not reaching for it, so the globe gets the whole window.
- *
- * Both halves of the hidden state matter. Opacity alone leaves the panel hit-testable, so an
- * invisible console would keep swallowing drags across the bottom of the screen; and
- * `pointer-events: none` on the wrapper is not enough either, because the panel inside sets
- * `pointer-events: auto` and a child may opt back in however its parent is set. The descendant
- * selector is what actually makes the thing inert.
- */
-.chrome {
-  transition:
-    opacity 380ms ease,
-    transform 560ms var(--ease-ui);
-}
-
-.chrome[data-shown='false'] {
-  opacity: 0;
-  transform: translateY(var(--chrome-out, 14px));
-}
-
-.chrome[data-shown='false'],
-.chrome[data-shown='false'] * {
-  pointer-events: none;
-}
-
-/*
- * Segmented control — one of a set. The indicator is a single element that slides between the
- * options rather than a background that blinks on and off: the movement itself says the choices
- * are alternatives on one axis, which is exactly what "absolute / relative" is.
- */
-.seg {
-  position: relative;
-  display: flex;
-  padding: 2px;
-  border: 1px solid var(--color-edge);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.018);
-}
-
-.seg__thumb {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 0;
-  width: 0;
-  border-radius: 7px;
-  background: rgba(219, 227, 236, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition:
-    left 280ms var(--ease-ui),
-    width 280ms var(--ease-ui);
-}
-
-.seg__btn {
-  position: relative;
-  z-index: 1;
-  padding: 4px 11px;
-  border-radius: 7px;
-  font-size: 0.5625rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--color-haze);
-  transition: color 160ms ease;
-}
-
-.seg__btn:hover,
-.seg__btn[aria-pressed='true'] {
-  color: var(--color-chalk);
-}
-
-.seg__btn:focus-visible {
-  outline: 1px solid var(--color-haze);
-  outline-offset: 1px;
-}
-
-/*
- * Toggle pill — independently on or off, so it gets an indicator lamp rather than a slot in a
- * group. State lives in `aria-pressed` and nowhere else; the styling reads it, which means the
- * accessible name and the appearance cannot drift apart.
- */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 4px 10px 4px 8px;
-  border: 1px solid var(--color-edge);
-  border-radius: 999px;
-  font-size: 0.5625rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--color-haze);
-  transition:
-    color 160ms ease,
-    background-color 160ms ease,
-    border-color 160ms ease;
-}
-
-.chip::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  flex: none;
-  border-radius: 999px;
-  background: currentColor;
-  opacity: 0.3;
-  transition:
-    opacity 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.chip:hover {
-  color: var(--color-chalk);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.chip[aria-pressed='true'] {
-  color: var(--color-chalk);
-  border-color: color-mix(in srgb, var(--color-chalk) 22%, transparent);
-  background: rgba(219, 227, 236, 0.09);
-}
-
-.chip[aria-pressed='true']::before {
-  opacity: 1;
-  box-shadow: 0 0 7px color-mix(in srgb, var(--color-chalk) 60%, transparent);
-}
-
-.chip:focus-visible {
-  outline: 1px solid var(--color-haze);
-  outline-offset: 2px;
-}
-
-/*
- * Palette picker. Naming a palette in text asks the reader to remember what "viridis" looks like;
- * showing the ramp asks nothing. The swatch is the same gradient the legend and the shader use.
- */
-.pal {
-  display: block;
-  width: 100%;
-  text-align: left;
-}
-
-.pal__bar {
-  display: block;
-  height: 0.5rem;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  transition:
-    box-shadow 180ms ease,
-    transform 180ms var(--ease-ui);
-}
-
-.pal:hover .pal__bar {
-  transform: translateY(-1px);
-}
-
-/* Ring with a dark gap, so the selection reads on a swatch of any brightness. */
-.pal[aria-pressed='true'] .pal__bar {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.24),
-    0 0 0 1.5px var(--color-panel),
-    0 0 0 3px color-mix(in srgb, var(--color-chalk) 85%, transparent);
-}
-
-.pal__name {
-  display: block;
-  margin-top: 0.4rem;
-  font-size: 0.5rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--color-haze);
-  transition: color 160ms ease;
-}
-
-.pal:hover .pal__name,
-.pal[aria-pressed='true'] .pal__name {
-  color: var(--color-chalk);
-}
-
-.pal:focus-visible {
-  outline: none;
-}
-
-.pal:focus-visible .pal__name {
-  color: var(--color-chalk);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-/*
- * The scrubber is the primary instrument on the page, so it gets a real design rather than the
- * browser default. Track and thumb are styled per-engine because the pseudo-elements are not
- * shared, and the whole control is a continuous year with no detents.
- */
-.scrub {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 1.5rem;
-  background: transparent;
-  cursor: ew-resize;
-}
-
-.scrub::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.2));
-}
-.scrub::-moz-range-track {
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.2));
-}
-
-.scrub::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 13px;
-  height: 13px;
-  margin-top: -5px;
-  border-radius: 999px;
-  background: var(--color-chalk);
-  border: 2px solid var(--color-ink);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.45);
-  transition:
-    transform 140ms var(--ease-ui),
-    box-shadow 140ms ease;
-}
-.scrub::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border-radius: 999px;
-  background: var(--color-chalk);
-  border: 2px solid var(--color-ink);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.45);
-  transition:
-    transform 140ms var(--ease-ui),
-    box-shadow 140ms ease;
-}
-
-.scrub:hover::-webkit-slider-thumb,
-.scrub:focus-visible::-webkit-slider-thumb {
-  transform: scale(1.22);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.7), 0 0 14px -2px rgba(219, 227, 236, 0.7);
-}
-.scrub:hover::-moz-range-thumb,
-.scrub:focus-visible::-moz-range-thumb {
-  transform: scale(1.22);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.7), 0 0 14px -2px rgba(219, 227, 236, 0.7);
-}
-.scrub:focus-visible {
-  outline: none;
-}
-
-/*
- * The speed slider sits directly under the scrubber on the same grid, so it has to be legible as
- * the *subordinate* of the pair or the eye will not know which one to grab. Same shape, one step
- * quieter: thinner track, smaller thumb, haze instead of chalk until you touch it.
- */
-.scrub--mini {
-  height: 1.125rem;
-}
-
-.scrub--mini::-webkit-slider-runnable-track {
-  height: 2px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.13));
-}
-.scrub--mini::-moz-range-track {
-  height: 2px;
-  background: linear-gradient(to right, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.13));
-}
-
-.scrub--mini::-webkit-slider-thumb {
-  width: 9px;
-  height: 9px;
-  margin-top: -3.5px;
-  background: var(--color-haze);
-  box-shadow: 0 0 0 1px rgba(125, 136, 150, 0.4);
-}
-.scrub--mini::-moz-range-thumb {
-  width: 9px;
-  height: 9px;
-  background: var(--color-haze);
-  box-shadow: 0 0 0 1px rgba(125, 136, 150, 0.4);
-}
-
-.scrub--mini:hover::-webkit-slider-thumb,
-.scrub--mini:focus-visible::-webkit-slider-thumb {
-  background: var(--color-chalk);
-  transform: scale(1.2);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.55), 0 0 10px -2px rgba(219, 227, 236, 0.6);
-}
-.scrub--mini:hover::-moz-range-thumb,
-.scrub--mini:focus-visible::-moz-range-thumb {
-  background: var(--color-chalk);
-  transform: scale(1.2);
-  box-shadow: 0 0 0 1px rgba(219, 227, 236, 0.55), 0 0 10px -2px rgba(219, 227, 236, 0.6);
-}
-
-/*
- * Country labels sit over a surface that ranges from near-black violet to pale gold, so neither
- * light nor dark text alone is legible. White glyphs with a tight dark outline plus a soft glow
- * work on both: the outline supplies local contrast wherever the ground is bright, the glow does it
- * where the ground is dark. This is the standard cartographic halo, done with text-shadow.
- */
 .country-label {
   position: absolute;
   left: 0;
   top: 0;
   opacity: 0;
   white-space: nowrap;
-  font-size: 10px;
-  letter-spacing: 0.14em;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #fff;
-  text-shadow:
-    0 0 3px rgba(0, 0, 0, 0.92),
-    0 0 7px rgba(0, 0, 0, 0.65),
-    1px 0 0 rgba(0, 0, 0, 0.5),
-    -1px 0 0 rgba(0, 0, 0, 0.5),
-    0 1px 0 rgba(0, 0, 0, 0.5),
-    0 -1px 0 rgba(0, 0, 0, 0.5);
-  transition: opacity 180ms ease;
+  color: white;
+  text-shadow: 0 1px 2px #12061f, 0 0 4px #12061fe0, 0 0 9px #12061f99;
+  transition: opacity 180ms;
   will-change: transform, opacity;
 }
 
-/*
- * The masthead sits directly on the globe with no panel behind it, so once you zoom in far enough
- * for a bright surface to fill the frame it loses all contrast.
- *
- * A halo alone isn't enough here: the subtitle is deliberately a mid grey, and mid grey
- * on mid-bright ramp colours is unreadable however it is outlined. So the text keeps a halo and
- * sits on a soft corner scrim, which restores contrast without introducing a visible panel edge or
- * brightening the type back into competing with the globe.
- */
-.masthead {
-  text-shadow:
-    0 1px 6px rgba(7, 9, 13, 0.92),
-    0 0 3px rgba(7, 9, 13, 0.85);
+.panel {
+  border: 1px solid var(--color-edge);
+  background: linear-gradient(125deg, #1b1e2bef, #10121df5);
+  box-shadow: inset 0 1px #ffffff08, 0 8px 30px #0003;
+  backdrop-filter: blur(18px);
 }
 
-.masthead::before {
+.label {
+  font-size: 0.65625rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--color-haze);
+}
+
+.chrome,
+.focus-btn {
+  transition: opacity 350ms, visibility 350ms;
+}
+
+/* Idle controls stay in the tab order; explicit focus mode hides them until dismissed. */
+.idle :is(.chrome, .focus-btn) {
+  opacity: 0;
+}
+
+.idle :is(.chrome, .focus-btn),
+.idle .chrome * {
+  pointer-events: none;
+}
+
+.focused .chrome {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.masthead {
+  position: absolute;
+  z-index: 30;
+  inset: var(--inset) var(--gutter) auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  pointer-events: none;
+}
+
+.brand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.05em;
+}
+
+.brand::before {
+  content: '';
+  width: 40px;
+  aspect-ratio: 1;
+  background: url('/worldtemp.svg') center / contain no-repeat;
+}
+
+.masthead .brand::after {
   content: '';
   position: absolute;
-  inset: -2rem -7rem -4rem -2rem;
   z-index: -1;
-  background: radial-gradient(
-    115% 100% at 0% 0%,
-    rgba(7, 9, 13, 0.94) 0%,
-    rgba(7, 9, 13, 0.72) 38%,
-    rgba(7, 9, 13, 0) 74%
-  );
+  inset: -60px auto -60px -70px;
+  width: min(420px, 100vw);
+  background: radial-gradient(ellipse at 40% 45%, #080a14ee 16%, transparent 71%);
+}
+
+.brand p {
+  margin-top: 4px;
+  color: var(--color-haze);
+  font-size: 12px;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+
+.tools,
+.playback,
+.icon-btn,
+.seg__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tools {
+  position: relative;
+  justify-self: end;
+  gap: 10px;
+}
+
+.icon-btn {
+  width: var(--button);
+  height: var(--button);
+  border-radius: 50%;
+  color: #d8dce9;
+}
+
+.icon-btn:hover,
+.icon-btn[aria-expanded='true'] {
+  color: white;
+  background-color: #ffffff13;
+}
+
+.tools button,
+.pop,
+.fields {
+  pointer-events: auto;
+}
+
+.tools .icon-btn:hover,
+.settings-btn[aria-expanded='true'] {
+  border-color: #ffffff55;
+  color: var(--color-accent);
+}
+
+.settings-btn {
+  width: auto;
+  padding-inline: 17px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.focus-btn[aria-pressed='true'] {
+  opacity: 0.55;
+}
+
+.focus-btn[aria-pressed='true']:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
+.zoom,
+.legend {
+  position: absolute;
+  z-index: 10;
+  top: 50%;
+  translate: 0 -50%;
+  border-radius: 20px;
+}
+
+.zoom {
+  right: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  padding: 3px;
+  border-radius: 99px;
+}
+
+.zoom button:last-child {
+  position: relative;
+  margin-top: 9px;
+}
+
+.zoom button:last-child::before {
+  content: '';
+  position: absolute;
+  inset: -5px 8px auto;
+  height: 1px;
+  background: var(--color-edge);
+}
+
+/* A CSS direction and a shared position keep the scale and its ticks together in both layouts. */
+.legend {
+  --direction: to top;
+  left: var(--gutter);
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  grid-template-rows: auto clamp(175px, 26vh, 300px) auto;
+  gap: 18px 9px;
+  width: 82px;
+  padding: 14px;
+  pointer-events: none;
+}
+
+.legend-cap {
+  display: contents;
+  text-align: center;
+}
+
+.legend-cap span {
+  grid-column: 1 / -1;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.legend-cap span + span {
+  grid-row: 3;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-haze);
+}
+
+.ramp {
+  position: relative;
+  overflow: hidden;
+  border-radius: 99px;
+  outline: 1px solid var(--color-edge);
+}
+
+.pivot {
+  position: absolute;
+  bottom: var(--pos);
+  width: 100%;
+  height: 1px;
+}
+
+.ticks {
+  position: relative;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ticks span {
+  position: absolute;
+  bottom: var(--pos);
+  translate: 0 50%;
+}
+
+.timeline {
+  position: absolute;
+  z-index: 10;
+  inset: auto var(--gutter) var(--inset);
+  margin: auto;
+  max-width: 980px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 16px 24px 16px 15px;
+  border-radius: 24px;
+}
+
+.playback {
+  gap: 2px;
+}
+
+.play {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-ink);
+  box-shadow: 0 2px 16px #ff7e511c;
+}
+
+.play:hover {
+  background: #ffb191;
+}
+
+.play svg {
+  width: 21px;
+  height: 21px;
+}
+
+.date {
+  padding-left: 24px;
+  border-left: 1px solid var(--color-edge);
+  width: 128px;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.date .label {
+  margin-top: 5px;
+  font-size: 10px;
+}
+
+.year {
+  flex: 1;
+  min-width: 0;
+}
+
+.months {
+  position: relative;
+  margin-inline: 8px;
+  height: 26px;
+}
+
+.months button {
+  position: absolute;
+  translate: -50% 0;
+  height: 100%;
+  width: calc(100% / 12);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-haze);
+}
+
+.months button:hover {
+  color: white;
+}
+
+.months [aria-current='date'] {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.scrub {
+  --thumb: 16px;
+  --track: linear-gradient(to right, var(--color-accent) var(--progress), #414553 var(--progress));
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  cursor: ew-resize;
+  background: transparent;
+}
+
+.scrub--mini {
+  --thumb: 13px;
+  --track: #414553;
+}
+
+.scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--track);
+}
+
+.scrub::-moz-range-track {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--track);
+}
+
+.scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc(2px - var(--thumb) / 2);
+  background: var(--color-accent);
+  border: 3px solid #fff1ea;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #ff987424;
+}
+
+.scrub::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: var(--color-accent);
+  border: 3px solid #fff1ea;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #ff987424;
+}
+
+/* Keep the closed settings measurable for the sliding selection indicators. */
+.pop {
+  width: min(350px, 100vw - 2 * var(--gutter));
+  max-height: calc(100dvh - 2 * var(--inset) - 64px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-8px);
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff33 transparent;
+  transition: opacity 150ms, transform 240ms var(--ease-ui), visibility 240ms;
+}
+
+.pop[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.seg {
+  position: relative;
+  display: flex;
+  border-radius: 12px;
+  padding: 4px;
+}
+
+.pop .seg {
+  width: 100%;
+  background: #080a1477;
+  border: 1px solid var(--color-edge);
+}
+
+.seg__thumb {
+  position: absolute;
+  inset-block: 4px;
+  border-radius: 8px;
+  background: #ffffff18;
+  transition: left 260ms var(--ease-ui), width 260ms var(--ease-ui);
+}
+
+.seg__btn,
+.chip,
+.pal {
+  flex: 1;
+  position: relative;
+  min-height: 33px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--color-haze);
+  text-transform: capitalize;
+}
+
+.seg__btn {
+  border-radius: 8px;
+}
+
+.seg__btn:hover,
+.chip:hover,
+.pal:hover,
+[aria-pressed='true'] {
+  color: var(--color-chalk);
+}
+
+.fields,
+.fields .seg__thumb,
+.fields .seg__btn {
+  border-radius: 99px;
+}
+
+.fields .seg__btn {
+  flex: auto;
+  padding: 0 17px;
+  min-height: 38px;
+  font-size: 13px;
+}
+
+.fields .seg__thumb {
+  background: #ff926526;
+  border: 1px solid #ff987438;
+}
+
+.fields [aria-pressed='true'] {
+  color: #ffa582;
+}
+
+.chip {
+  border: 1px solid var(--color-edge);
+  border-radius: 99px;
+}
+
+.chip::before {
+  content: '';
+  display: inline-block;
+  vertical-align: 2px;
+  margin-right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #666c7b;
+}
+
+.chip[aria-pressed='true'] {
+  background: #ffffff0a;
+}
+
+.chip[aria-pressed='true']::before {
+  background: var(--color-accent);
+}
+
+.pal {
+  font-size: 11px;
+  text-align: left;
+}
+
+.pal__bar {
+  display: block;
+  height: 10px;
+  margin-bottom: 5px;
+  border-radius: 4px;
+}
+
+.pal[aria-pressed='true'] .pal__bar {
+  outline: 1px solid var(--color-chalk);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px), (max-height: 650px) {
+  #app {
+    --gutter: 16px;
+    --inset: 16px;
+    --button: 38px;
+  }
+
+  .brand { font-size: 21px; gap: 8px; }
+  .brand::before { width: 34px; }
+  .brand p, .settings-btn span { display: none; }
+  .settings-btn { width: var(--button); padding: 0; }
+  .fields .seg__btn { min-height: 34px; padding-inline: 12px; }
+  .timeline { padding: 10px 15px 10px 8px; gap: 12px; }
+  .play { width: 40px; height: 40px; }
+  .date { width: 106px; padding-left: 14px; font-size: 20px; }
+  .months button { font-size: 11px; }
+}
+
+@media (max-width: 679px) and (min-height: 501px) {
+  .masthead { grid-template-columns: 1fr auto; row-gap: 14px; }
+  .fields { grid-area: 2 / 1 / 3 / -1; justify-self: center; }
+  .tools { grid-area: 1 / 2; z-index: 1; }
+  .fields .seg__btn { padding-inline: 18px; }
+  .zoom { flex-direction: row; top: auto; bottom: 213px; translate: none; }
+  .zoom button:last-child { margin: 0 0 0 9px; }
+  .zoom button:last-child::before { inset: 8px auto 8px -5px; width: 1px; height: auto; }
+  .timeline { height: 116px; padding: 10px 16px; flex-wrap: wrap; justify-content: space-between; gap: 0; }
+  .date { order: -1; border: none; padding: 0; }
+  .year { flex: 0 0 100%; }
+  .legend {
+    --direction: to right;
+    inset: auto var(--gutter) 142px;
+    translate: none;
+    width: auto;
+    padding: 14px 24px 10px 14px;
+    grid-template: 8px 16px / 54px 1fr;
+    gap: 7px 19px;
+  }
+  .legend-cap { display: flex; flex-direction: column; grid-row: 1 / 3; align-self: center; }
+  .pivot { bottom: 0; left: var(--pos); width: 1px; height: 100%; }
+  .ticks span { bottom: auto; left: var(--pos); translate: -50% 0; }
+}
+
+@media (max-width: 679px) and (max-height: 740px) {
+  .zoom { display: none; }
+}
+
+@media (max-height: 500px) {
+  #app {
+    --inset: 8px;
+    --gutter: 10px;
+  }
+  .legend { grid-template-rows: auto max(104px, 100vh - 230px) auto; gap: 10px; padding-block: 8px; }
+  .timeline { padding-block: 4px; }
+  .date .label { display: none; }
+  .date { width: 82px; }
+  .fields .seg__btn { font-size: 12px; padding-inline: 8px; gap: 4px; }
+}
+
+@media (max-width: 560px) and (max-height: 500px) {
+  .brand > div, .playback .icon-btn { display: none; }
+  .tools { gap: 2px; }
+  .fields .seg__btn { font-size: 0; gap: 0; }
+  .date { padding: 0; width: 56px; border: none; font-size: 16px; }
+}
+
+@media (max-width: 375px) {
+  .months button { font-size: 10px; }
+}
+
+@media (max-width: 430px) and (max-height: 500px), (max-width: 340px) {
+  .months button { font-size: 0; }
+  .months button::first-letter { font-size: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
 }
