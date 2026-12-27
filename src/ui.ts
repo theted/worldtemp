@@ -51,15 +51,9 @@ const SPEED_MAX = speedFromSlider(SPEED_STEPS);
 /** Slider resolution for the amount of stars. The squaring to a count happens in `stars.ts`. */
 const STAR_STEPS = 100;
 
-/**
- * How long the chrome stays up after you stop reaching for it, and how far outside the panel
- * still counts as reaching. The margin is generous because the alternative — controls that
- * vanish while your hand is on the way to them — is far worse than ones that linger.
- */
-const CHROME_HOLD_MS = 2600;
-const REVEAL_MARGIN = 130;
-/** Longer on arrival: the controls introduce themselves before withdrawing. */
-const CHROME_INTRO_MS = 3600;
+const INTRO_MS = 3600;
+const IDLE_MS = 2600;
+const REVEAL_MARGIN = 56;
 
 /** What `mountUi` hands back, so the caller can persist what the UI owns. */
 export interface UiHandle {
@@ -92,6 +86,17 @@ function toggle(className: string, label: string, title?: string): HTMLButtonEle
   return b;
 }
 
+const icon = (paths: string) => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
+  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+
+function iconButton(label: string, paths: string) {
+  const button = el('button', 'icon-btn', icon(paths));
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  return button;
+}
+
 export function mountUi(
   root: HTMLElement,
   globe: Globe,
@@ -104,36 +109,33 @@ export function mountUi(
   // ------------------------------------------------------------------------------------------
   // masthead
   // ------------------------------------------------------------------------------------------
-  const header = el(
-    'header',
-    'masthead pointer-events-none absolute left-0 top-0 z-10 p-6 md:p-8 select-none',
-  );
-  header.innerHTML = `
-    <h1 class="text-[13px] tracking-[0.42em] text-chalk">WORLDTEMP</h1>
-    <p data-sub class="mt-1.5 text-[11px] tracking-[0.1em] text-haze">average monthly temperature</p>`;
-  // The page names what it is showing. Leaving "average monthly temperature" over a daylight globe
-  // would be the masthead telling the same lie the legend is built to never tell.
-  const mastheadSub = header.querySelector('[data-sub]');
+  const header = el('header', 'masthead');
+  const brand = el('div', 'brand chrome');
+  const mastheadSub = el('p');
+  const title = el('div', '', '<h1>Worldtemp</h1>');
+  title.appendChild(mastheadSub);
+  brand.appendChild(title);
+  header.appendChild(brand);
   root.appendChild(header);
 
   // ------------------------------------------------------------------------------------------
   // hover readout
   // ------------------------------------------------------------------------------------------
-  const tip = el('div', 'panel pointer-events-none absolute z-20 hidden rounded-xl px-3 py-2.5');
+  const tip = el('div', 'panel pointer-events-none absolute z-20 hidden rounded-2xl px-4 py-3');
   const tipTemp = el('div', 'flex items-baseline gap-2');
   const tipSwatch = el(
     'span',
     'inline-block size-2.5 shrink-0 rounded-[3px] ring-1 ring-inset ring-white/20',
   );
-  const tipValue = el('span', 'text-[17px] leading-none tabular-nums text-chalk');
+  const tipValue = el('span', 'text-xl font-semibold leading-none tabular-nums');
   tipTemp.append(tipSwatch, tipValue);
   const tipKind = el('div', 'label mt-1.5');
-  const tipCoords = el('div', 'mt-0.5 text-[10px] tabular-nums text-haze/70');
+  const tipCoords = el('div', 'mt-1 font-mono text-xs text-haze');
 
   // The sun block is ruled off: temperature is measured data, the sun times are computed geometry,
   // and the reader should be able to see at a glance that they come from different places.
   const tipSun = el('div', 'mt-2 border-t border-edge pt-2');
-  const tipSunTimes = el('div', 'flex items-baseline gap-3 text-[11px] tabular-nums text-chalk/90');
+  const tipSunTimes = el('div', 'flex items-baseline gap-3 text-sm tabular-nums');
   const tipRise = el('span');
   const tipSet = el('span');
   tipSunTimes.append(tipRise, tipSet);
@@ -174,11 +176,17 @@ export function mountUi(
     thumb.style.width = `${active.offsetWidth}px`;
   };
 
-  // Which quantity is drawn is a bigger decision than how it is scaled, so it sits first.
+  const thermometer = icon(
+    '<path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v8"/><circle cx="12" cy="17.8" r="1.2"/>',
+  );
+  const sunIcon = icon(`<circle cx="12" cy="12" r="4"/>
+    <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>`);
   const fieldSeg = segmented([
-    { id: 'temperature', label: 'temp', title: 'temperature  (D)' },
-    { id: 'daylight', label: 'daylight', title: 'hours of daylight  (D)' },
+    { id: 'temperature', label: `${thermometer}Temperature`, title: 'Average monthly temperature (D)' },
+    { id: 'daylight', label: `${sunIcon}Daylight`, title: 'Hours of daylight (D)' },
   ]);
+  fieldSeg.root.classList.add('fields', 'panel', 'chrome');
+  header.appendChild(fieldSeg.root);
   const modeSeg = segmented([
     { id: 'absolute', label: 'absolute', title: 'pin the scale to the full range  (R)' },
     { id: 'relative', label: 'relative', title: 'scale to what is on screen  (R)' },
@@ -196,8 +204,7 @@ export function mountUi(
     'div',
     // Capped to the viewport and scrolled within: with the about block at the bottom it is taller
     // than a landscape phone, and a popover that runs off the screen hides its own last section.
-    'panel pop pointer-events-auto absolute right-0 top-full mt-2.5 w-[21rem] rounded-xl px-4 py-4 ' +
-      'max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain',
+    'panel pop absolute right-0 top-full mt-3 rounded-2xl p-5 overflow-y-auto overscroll-contain',
   );
   settings.dataset.open = 'false';
 
@@ -216,8 +223,7 @@ export function mountUi(
     return { id: p.id, el: b };
   });
 
-  // Playback rate lives with the other settings: it is chosen once and then left alone, unlike the
-  // scrubber beside it in the console, which is handled continuously.
+  // Playback rate lives with settings rather than taking space from the continuous scrubber.
   const speedRow = el('div', 'mt-2 flex items-center gap-3');
   const speedWrap = el('div', 'min-w-0 flex-1');
   const speedInput = el('input', 'scrub scrub--mini');
@@ -275,16 +281,16 @@ export function mountUi(
 
   // Attribution lives with the settings rather than over the globe. It is read once, if at all,
   // and as a block of grey type in the corner it competed with the picture for the whole visit.
-  const about = el('div', 'mt-2 text-[10px] leading-relaxed text-haze/85');
+  const about = el('div', 'mt-2 text-xs leading-relaxed text-haze');
   about.innerHTML = `
     <p>Average monthly temperature and hours of daylight, month by month through the year. All data
     is served from the page itself; once it has loaded, nothing more is fetched.</p>
     <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2">
       ${meta.sources
         .map(
-          (s) => `<dt class="text-haze/60">${s.layer}</dt>
-            <dd>${s.name} <span class="whitespace-nowrap text-haze/60">${s.period}</span>
-              <span class="block text-haze/60">${s.quantity}</span></dd>`,
+          (s) => `<dt class="capitalize">${s.layer}</dt>
+            <dd class="text-chalk">${s.name} <span class="whitespace-nowrap">${s.period}</span>
+              <span class="block text-haze">${s.quantity}</span></dd>`,
         )
         .join('')}
     </dl>`;
@@ -302,150 +308,119 @@ export function mountUi(
   };
 
   settings.append(
-    section('field', row(fieldSeg.root)),
-    section('scale', row(modeSeg.root)),
-    section('playback', speedRow),
-    section('palette', paletteRow),
-    section('sea', row(seaSeg.root)),
-    section('layers', showRow),
-    section('stars', starsRow),
-    section('about', about),
+    section('Colour scale', row(modeSeg.root)),
+    section('Palette', paletteRow),
+    section('Ocean', row(seaSeg.root)),
+    section('Map layers', showRow),
+    section('Playback speed', speedRow),
+    section('Stars', starsRow),
+    section('About the data', about),
   );
 
   // --- settings button, top right ---------------------------------------------------------------
-  const ICON_COG = `<svg viewBox="0 0 24 24" class="size-[15px] transition-transform duration-300"
-    style="transition-timing-function: var(--ease-ui)"
-    fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="12" cy="12" r="3"/>
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33
-      1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0
-      1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0
-      4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0
-      0 0 10.09 3V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83
-      2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-  </svg>`;
-  const gearClass = (open: boolean) =>
-    'grid size-9 place-items-center rounded-full border backdrop-blur-md transition ' +
-    'focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 ' +
-    'focus-visible:outline-haze ' +
-    (open
-      ? 'border-chalk/25 bg-chalk/[0.12] text-chalk [&>svg]:rotate-[60deg]'
-      : 'border-edge bg-ink/45 text-haze hover:border-chalk/20 hover:bg-white/[0.07] hover:text-chalk');
-
-  const btnGear = el('button', gearClass(false), ICON_COG);
-  btnGear.type = 'button';
-  btnGear.setAttribute('aria-label', 'settings');
+  const btnGear = iconButton('Settings', `<path d="M3 7h3m6 0h9M3 17h9m6 0h3"/>
+    <circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>`);
+  btnGear.classList.add('panel', 'chrome', 'settings-btn');
+  btnGear.appendChild(el('span', '', 'Settings'));
   btnGear.setAttribute('aria-expanded', 'false');
 
-  const gearWrap = el(
-    'div',
-    'chrome pointer-events-auto absolute right-6 top-6 z-30 md:right-8 md:top-8',
-  );
-  gearWrap.dataset.shown = 'true';
-  // It withdraws upward, away from the globe, where the console withdraws downward.
-  gearWrap.style.setProperty('--chrome-out', '-10px');
-  gearWrap.append(btnGear, settings);
-  root.appendChild(gearWrap);
+  const expand = '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>';
+  const collapse = '<path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>';
+  const focus = iconButton('Focus mode', expand);
+  focus.classList.add('panel', 'focus-btn');
+  focus.setAttribute('aria-pressed', 'false');
+  const gearWrap = el('div', 'tools');
+  gearWrap.append(btnGear, settings, focus);
+  header.appendChild(gearWrap);
+
+  const zoom = el('div', 'panel zoom chrome');
+  const zoomIn = iconButton('Zoom in', '<path d="M5 12h14M12 5v14"/>');
+  const zoomOut = iconButton('Zoom out', '<path d="M5 12h14"/>');
+  const reset = iconButton('Reset view', `<circle cx="12" cy="12" r="7.5"/>
+    <path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1"/>`);
+  zoomIn.addEventListener('click', () => globe.zoom('in'));
+  zoomOut.addEventListener('click', () => globe.zoom('out'));
+  reset.addEventListener('click', () => globe.resetView());
+  zoom.append(zoomIn, zoomOut, reset);
+  root.appendChild(zoom);
 
   // ------------------------------------------------------------------------------------------
-  // bottom console
+  // scale and timeline
   // ------------------------------------------------------------------------------------------
-  const console_ = el(
-    'div',
-    'chrome absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 md:p-6 pointer-events-none',
-  );
-  console_.dataset.shown = 'true';
-  const panel = el(
-    'div',
-    'panel pointer-events-auto relative w-full max-w-xl rounded-2xl px-5 py-4',
-  );
-
-  // The console carries only what is read continuously — what the colours mean, and when — so the
-  // caption states the two facts the settings popover would otherwise hide: quantity, and scale.
-  const legendCap = el('div', 'mb-2 flex items-center justify-between gap-3');
-  const legendField = el('span', 'label');
-  const legendNote = el('span', 'label');
+  const legendCap = el('div', 'legend-cap');
+  const legendField = el('span');
+  const legendNote = el('span');
   legendCap.append(legendField, legendNote);
 
   // --- legend bar -------------------------------------------------------------------------------
-  const legend = el('div', 'mb-4');
-  const barWrap = el(
-    'div',
-    'relative h-2.5 w-full overflow-hidden rounded-full ring-1 ring-inset ring-white/15',
-  );
+  const legend = el('div', 'panel legend chrome');
+  const barWrap = el('div', 'ramp');
   const barFrom = el('div', 'absolute inset-0');
   const barTo = el('div', 'absolute inset-0');
   // `difference` blending keeps the 0 °C marker visible against every palette, light or dark.
-  const zeroMark = el('div', 'absolute top-0 h-full w-px bg-white opacity-0 mix-blend-difference');
+  const zeroMark = el('div', 'pivot bg-white opacity-0 mix-blend-difference');
   barWrap.append(barFrom, barTo, zeroMark);
 
-  const ticks = el('div', 'relative mt-2 h-3');
+  const ticks = el('div', 'ticks');
   const TICK_POS = [0, 0.25, 0.5, 0.75, 1];
   const tickEls = TICK_POS.map((pos) => {
-    const t = el(
-      'span',
-      'absolute -translate-x-1/2 text-[9px] tabular-nums text-haze/70 transition-opacity',
-    );
-    t.style.left = `${pos * 100}%`;
+    const t = el('span');
+    t.style.setProperty('--pos', `${pos * 100}%`);
     ticks.appendChild(t);
     return t;
   });
-  const zeroLabel = el(
-    'span',
-    'absolute -translate-x-1/2 text-[9px] tabular-nums text-chalk/80 opacity-0 transition-opacity',
-  );
+  const zeroLabel = el('span', 'font-bold opacity-0');
   ticks.appendChild(zeroLabel);
 
   legend.append(legendCap, barWrap, ticks);
 
   // --- transport --------------------------------------------------------------------------------
-  const transport = el('div', 'flex items-center gap-4');
+  const transport = el('div', 'panel timeline chrome');
+  const playback = el('div', 'playback');
+  const prev = iconButton('Previous month', '<path d="m15 6-6 6 6 6"/>');
+  const next = iconButton('Next month', '<path d="m9 6 6 6-6 6"/>');
 
   // The one filled element on the page. Everything else in the chrome is an outline or a hairline,
   // which leaves exactly one thing reading as *the* thing to press.
-  const play = el(
-    'button',
-    'grid size-9 place-items-center rounded-full bg-chalk/90 text-ink transition ' +
-      'hover:bg-chalk hover:shadow-[0_0_22px_-4px_rgba(219,227,236,0.75)] active:scale-95 ' +
-      'focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 ' +
-      'focus-visible:outline-chalk',
-  );
+  const play = el('button', 'play');
   play.type = 'button';
+  playback.append(prev, play, next);
 
   const ICON_PLAY = `<svg viewBox="0 0 16 16" class="size-3.5 translate-x-px" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg>`;
   const ICON_PAUSE = `<svg viewBox="0 0 16 16" class="size-3.5" fill="currentColor"><rect x="4" y="2.5" width="3" height="11" rx="1"/><rect x="9" y="2.5" width="3" height="11" rx="1"/></svg>`;
 
-  const scrubWrap = el('div', 'min-w-0 flex-1');
+  const scrubWrap = el('div', 'year');
   const scrub = el('input', 'scrub');
   scrub.type = 'range';
-  scrub.min = '0';
-  scrub.max = String(months * STEPS_PER_MONTH);
+  // The date display rounds to the nearest day. Split the slider halfway between 31 Dec and 1 Jan.
+  const newYear = dateToMonth(new Date(Date.UTC(2001, 0, 1)), months);
+  const lastDay = dateToMonth(new Date(Date.UTC(2001, 11, 31)), months);
+  const start = Math.ceil(((lastDay + newYear) / 2 - months) * STEPS_PER_MONTH);
+  const yearSteps = months * STEPS_PER_MONTH;
+  scrub.min = String(start);
+  scrub.max = String(start + yearSteps - 1);
   scrub.step = '1';
   scrub.value = '0';
   scrub.setAttribute('aria-label', 'month of year');
 
-  const monthMarks = el('div', 'relative mt-0.5 h-3');
-  for (let i = 0; i < months; i++) {
-    const mark = el(
-      'span',
-      'absolute -translate-x-1/2 text-[9px] text-haze/45',
-      meta.monthLabels[i]?.[0] ?? '',
-    );
-    mark.style.left = `${(i / months) * 100}%`;
+  const monthMarks = el('div', 'months');
+  const marks = meta.monthLabels.map((label, i) => {
+    const mark = el('button', '', label);
+    mark.type = 'button';
+    mark.style.left = `${((i * STEPS_PER_MONTH - start) / (yearSteps - 1)) * 100}%`;
+    mark.addEventListener('click', () => seek(i));
     monthMarks.appendChild(mark);
-  }
+    return mark;
+  });
   scrubWrap.append(scrub, monthMarks);
 
-  const dateOut = el('div', 'w-[4.5rem] shrink-0 text-right');
-  const dateBig = el('div', 'text-[15px] leading-none tabular-nums text-chalk');
-  const dateSub = el('div', 'label mt-1', 'climatology');
+  const dateOut = el('div', 'date');
+  const dateBig = el('div', 'tabular-nums');
+  const dateSub = el('div', 'label');
   dateOut.append(dateBig, dateSub);
 
-  transport.append(play, scrubWrap, dateOut);
-
-  panel.append(legend, transport);
-  console_.appendChild(panel);
-  root.appendChild(console_);
+  transport.append(playback, dateOut, scrubWrap);
+  root.append(legend, transport);
 
   // ------------------------------------------------------------------------------------------
   // behaviour
@@ -457,15 +432,30 @@ export function mountUi(
   const setMonth = (m: number) => {
     const wrapped = ((m % months) + months) % months;
     globe.month = wrapped;
-    scrub.value = String(Math.round(wrapped * STEPS_PER_MONTH));
-    dateBig.textContent = monthToDateLabel(wrapped, months, meta.monthLabels);
+    const step = (Math.round(wrapped * STEPS_PER_MONTH) - start) % yearSteps;
+    scrub.value = String(step + start);
+    scrub.style.setProperty('--progress', `${(step / (yearSteps - 1)) * 100}%`);
+    const date = monthToDateLabel(wrapped, months, meta.monthLabels);
+    if (dateBig.textContent !== date) {
+      dateBig.textContent = date;
+      scrub.setAttribute('aria-valuetext', date);
+      for (const mark of marks) {
+        mark.setAttribute('aria-current', date.endsWith(` ${mark.textContent}`) ? 'date' : 'false');
+      }
+    }
   };
 
   const setPlaying = (on: boolean) => {
     playing = on;
     play.innerHTML = on ? ICON_PAUSE : ICON_PLAY;
     play.setAttribute('aria-label', on ? 'pause' : 'play');
+    play.title = on ? 'Pause (Space)' : 'Play (Space)';
     last = performance.now();
+  };
+
+  const seek = (month: number) => {
+    setPlaying(false);
+    setMonth(month);
   };
 
   /**
@@ -500,12 +490,9 @@ export function mountUi(
     const day = id === 'daylight';
     for (const b of fieldSeg.btns) b.el.setAttribute('aria-pressed', String(b.id === id));
     layoutSeg(fieldSeg.root);
-    // One word, because the box under the date is 4.5rem wide and two would wrap.
     dateSub.textContent = day ? 'astronomy' : 'climatology';
-    legendField.textContent = day ? 'hours of daylight' : 'temperature °C';
-    if (mastheadSub) {
-      mastheadSub.textContent = day ? 'hours of daylight' : 'average monthly temperature';
-    }
+    legendField.textContent = day ? 'Hours' : '°C';
+    mastheadSub.textContent = day ? 'Hours of daylight' : 'Average monthly temperature';
   };
 
   const setRelative = (on: boolean) => {
@@ -513,7 +500,7 @@ export function mountUi(
     const id = on ? 'relative' : 'absolute';
     for (const b of modeSeg.btns) b.el.setAttribute('aria-pressed', String(b.id === id));
     layoutSeg(modeSeg.root);
-    legendNote.textContent = on ? 'scaled to view' : 'full range';
+    legendNote.textContent = on ? 'Relative' : 'Absolute';
   };
 
   function setPalette(id: string) {
@@ -542,12 +529,38 @@ export function mountUi(
     if (!fromSlider) starsInput.value = String(Math.round(amount * STAR_STEPS));
   };
 
+  let hideTimer: number;
+  const scheduleHide = (delay = IDLE_MS) => {
+    clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      if (settings.dataset.open === 'true' || root.classList.contains('focused')) return;
+      if (root.querySelector(':focus-visible, .chrome :active, .chrome:active')) return;
+      if (matchMedia('(hover: hover)').matches && root.querySelector('.chrome:hover, .focus-btn:hover')) {
+        return;
+      }
+      root.classList.add('idle');
+    }, delay);
+  };
+  const reveal = () => {
+    root.classList.remove('idle');
+    scheduleHide();
+  };
+  scheduleHide(INTRO_MS);
+
   const setSettingsOpen = (open: boolean) => {
     settings.dataset.open = String(open);
-    btnGear.className = gearClass(open);
     btnGear.setAttribute('aria-expanded', String(open));
   };
 
+  const setFocusMode = (on: boolean) => {
+    root.classList.toggle('focused', on);
+    focus.setAttribute('aria-pressed', String(on));
+    focus.innerHTML = icon(on ? collapse : expand);
+    focus.title = on ? 'Show controls (Esc)' : 'Focus mode';
+  };
+  focus.addEventListener('click', () => setFocusMode(!root.classList.contains('focused')));
+  prev.addEventListener('click', () => seek(globe.month - 1));
+  next.addEventListener('click', () => seek(globe.month + 1));
   play.addEventListener('click', () => setPlaying(!playing));
   for (const b of fieldSeg.btns) {
     b.el.addEventListener('click', () => setField(b.id as 'temperature' | 'daylight'));
@@ -568,32 +581,42 @@ export function mountUi(
 
   // Grabbing the scrubber is an unambiguous request to take manual control.
   scrub.addEventListener('pointerdown', () => setPlaying(false));
-  scrub.addEventListener('input', () => setMonth(Number(scrub.value) / STEPS_PER_MONTH));
+  scrub.addEventListener('input', () => seek(Number(scrub.value) / STEPS_PER_MONTH));
   speedInput.addEventListener('input', readSpeedSlider);
   starsInput.addEventListener('input', () => setStars(Number(starsInput.value) / STAR_STEPS, true));
 
   // The segmented indicators are measured from live layout, so they have to be re-measured whenever
   // that layout could have changed. Metrics-driven positioning is the price of a sliding thumb.
-  const layoutSegs = () => {
+  let tickGap = 0;
+  const layoutControls = () => {
     layoutSeg(fieldSeg.root);
     layoutSeg(modeSeg.root);
     layoutSeg(seaSeg.root);
+    tickGap = ticks.offsetWidth > ticks.offsetHeight
+      ? 30 / ticks.offsetWidth
+      : 17 / ticks.offsetHeight;
   };
-  window.addEventListener('resize', layoutSegs);
-  document.fonts?.ready.then(layoutSegs).catch(() => {});
+  window.addEventListener('resize', layoutControls);
+  document.fonts.ready.then(layoutControls);
 
   window.addEventListener('keydown', (e) => {
     // Browser and OS chords (Ctrl+R reload, Cmd+D bookmark, Alt+←) are not ours to answer.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    reveal();
+    // Escape closes the settings and focus mode even when focus is in a slider.
+    if (e.key === 'Escape') {
+      if (settings.dataset.open === 'true') btnGear.focus();
+      setSettingsOpen(false);
+      setFocusMode(false);
+      return;
+    }
     // Typing into a field is not a shortcut either (Space keeps working over the range sliders).
     const t = e.target;
     if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
     if (t instanceof HTMLElement && t.isContentEditable) return;
     if (t instanceof HTMLInputElement && e.key !== ' ') return;
-    // Every shortcut below changes something the console displays. Showing it is how the
-    // keyboard user sees that the key landed.
-    nudgeChrome();
     if (e.key === ' ') {
+      if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return;
       e.preventDefault();
       setPlaying(!playing);
     } else if (e.key === 'r' || e.key === 'R') {
@@ -613,14 +636,10 @@ export function mountUi(
       nudgeSpeed(-5);
     } else if (e.key === ']') {
       nudgeSpeed(5);
-    } else if (e.key === 'Escape') {
-      setSettingsOpen(false);
     } else if (e.key === 'ArrowRight') {
-      setPlaying(false);
-      setMonth(globe.month + (e.shiftKey ? 1 : 0.25));
+      seek(globe.month + (e.shiftKey ? 1 : 0.25));
     } else if (e.key === 'ArrowLeft') {
-      setPlaying(false);
-      setMonth(globe.month - (e.shiftKey ? 1 : 0.25));
+      seek(globe.month - (e.shiftKey ? 1 : 0.25));
     }
   });
 
@@ -628,55 +647,32 @@ export function mountUi(
   // coordinates; the globe reports only *what* is under the cursor, not where the cursor is.
   let px = 0;
   let py = 0;
+  // The hidden controls must not intercept drags. Their boxes are still measurable, so approaching
+  // an edge can wake the UI without an invisible hit target over the globe.
+  const panels = [header, transport, zoom, legend];
+  const nearby = (panel: HTMLElement) => {
+    const r = panel.getBoundingClientRect();
+    return r.width > 0 &&
+      px >= r.left - REVEAL_MARGIN && px <= r.right + REVEAL_MARGIN &&
+      py >= r.top - REVEAL_MARGIN && py <= r.bottom + REVEAL_MARGIN;
+  };
+  for (const panel of panels) panel.addEventListener('pointerleave', () => scheduleHide());
+  root.addEventListener('focusin', reveal);
+  root.addEventListener('focusout', () => scheduleHide());
+  root.addEventListener('pointerup', () => scheduleHide());
+  root.addEventListener('pointercancel', () => scheduleHide());
+  let tap: { x: number; y: number } | null = null;
+  root.addEventListener('pointerdown', (e) => {
+    tap = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
+  });
+  root.addEventListener('click', (e) => {
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8) reveal();
+  }, true);
   root.addEventListener('pointermove', (e) => {
     px = e.clientX;
     py = e.clientY;
+    if (e.pointerType !== 'touch' && !e.buttons && panels.some(nearby)) reveal();
   });
-
-  // ------------------------------------------------------------------------------------------
-  // the chrome withdraws
-  // ------------------------------------------------------------------------------------------
-
-  /**
-   * Whether the pointer is close enough to an element to count as reaching for it.
-   *
-   * Deliberately geometric rather than `:hover`. Hover would need the panel hit-testable to be
-   * detected, and a hit-testable panel is exactly what must not exist while it is invisible — it
-   * would eat every globe drag across the bottom of the window. A rect stays measurable at zero
-   * opacity, so this reads the same either way.
-   */
-  const reaching = (node: HTMLElement) => {
-    const r = node.getBoundingClientRect();
-    return (
-      px >= r.left - REVEAL_MARGIN &&
-      px <= r.right + REVEAL_MARGIN &&
-      py >= r.top - REVEAL_MARGIN &&
-      py <= r.bottom + REVEAL_MARGIN
-    );
-  };
-
-  let chromeShown = true;
-  let holdUntil = performance.now() + CHROME_INTRO_MS;
-  /** Any deliberate act — a tap, a keypress — puts the controls back up for a while. */
-  const nudgeChrome = () => {
-    holdUntil = performance.now() + CHROME_HOLD_MS;
-  };
-  root.addEventListener('pointerdown', nudgeChrome);
-
-  const updateChrome = (now: number) => {
-    const focus = document.activeElement;
-    const shown =
-      settings.dataset.open === 'true' ||
-      now < holdUntil ||
-      // Keyboard users never move the pointer, so focus alone has to be able to hold it open.
-      (focus instanceof HTMLElement && (console_.contains(focus) || gearWrap.contains(focus))) ||
-      reaching(panel) ||
-      reaching(btnGear);
-    if (shown === chromeShown) return;
-    chromeShown = shown;
-    console_.dataset.shown = String(shown);
-    gearWrap.dataset.shown = String(shown);
-  };
 
   /**
    * Repaints the legend from the globe's current colour window and palette.
@@ -700,8 +696,8 @@ export function mountUi(
     // A diverging palette's stops are repositioned by where 0 °C falls, so the bar's white band
     // stays under freezing — which means the gradient has to be rebuilt as the window moves.
     if (from.id !== lastFromId || to.id !== lastToId || Math.abs(zero - lastZero) > 0.004) {
-      barFrom.style.background = rampCss(from, zero);
-      barTo.style.background = rampCss(to, zero);
+      barFrom.style.background = rampCss(from, zero, 'var(--direction)');
+      barTo.style.background = rampCss(to, zero, 'var(--direction)');
       lastFromId = from.id;
       lastToId = to.id;
       lastZero = zero;
@@ -717,8 +713,8 @@ export function mountUi(
     zeroMark.style.opacity = zeroOpacity;
     zeroLabel.style.opacity = zeroOpacity;
     if (showZero) {
-      zeroMark.style.left = `${zero * 100}%`;
-      zeroLabel.style.left = `${zero * 100}%`;
+      zeroMark.style.setProperty('--pos', `${zero * 100}%`);
+      zeroLabel.style.setProperty('--pos', `${zero * 100}%`);
     }
 
     for (let i = 0; i < TICK_POS.length; i++) {
@@ -729,7 +725,7 @@ export function mountUi(
       }
       // Yield to the 0 °C marker where they would print on top of each other — the marker carries
       // strictly more meaning than a rounded number a few degrees either side of it.
-      tickEls[i]!.style.opacity = showZero && Math.abs(zero - TICK_POS[i]!) < 0.07 ? '0' : '1';
+      tickEls[i]!.style.opacity = showZero && Math.abs(zero - TICK_POS[i]!) < tickGap ? '0' : '1';
     }
   };
 
@@ -739,7 +735,6 @@ export function mountUi(
     last = now;
     if (playing) setMonth(globe.month + (dt * months * speed) / YEAR_SECONDS);
 
-    updateChrome(now);
     paintLegend();
 
     const h = globe.hover;
@@ -797,7 +792,7 @@ export function mountUi(
     const w = tip.offsetWidth;
     const hgt = tip.offsetHeight;
     const { x: hx, y: hy } = globe.hoverClient;
-    const left = hx + 18 + w > innerWidth ? hx - 18 - w : hx + 18;
+    const left = hx + 18 + w > innerWidth ? Math.max(8, hx - 18 - w) : hx + 18;
     const top = Math.min(Math.max(hy - hgt / 2, 8), innerHeight - hgt - 8);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;

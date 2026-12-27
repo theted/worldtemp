@@ -267,6 +267,8 @@ export function rampCss(palette: Palette, zero: number, direction = 'to right'):
 
 /** Colour for a windowed value, cross-faded between two palettes exactly as the shader does. */
 export function blendedCss(a: Palette, b: Palette, w: number, zero: number, blend: number): string {
+  // Match the shader: clip before splitting, especially when the window is entirely above freezing.
+  w = Math.min(Math.max(w, 0), 1);
   const ca = rampAt(a.stops, a.kind === 'diverging' ? zeroSplit(w, zero) : w);
   const cb = rampAt(b.stops, b.kind === 'diverging' ? zeroSplit(w, zero) : w);
   const c = (i: 0 | 1 | 2) => Math.round(ca[i] + (cb[i] - ca[i]) * blend);

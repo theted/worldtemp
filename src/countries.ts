@@ -73,8 +73,8 @@ export interface Countries {
  * what lets a single line colour stay legible over a ramp that runs from near-black violet to pale
  * gold — the same trick the country labels use.
  */
-const LINE_WIDTH = 1.3;
-const HALO_WIDTH = 3.4;
+const LINE_WIDTH = 0.85;
+const HALO_WIDTH = 1.9;
 
 // -----------------------------------------------------------------------------------------------
 // outlines
@@ -248,8 +248,8 @@ export async function loadCountries(
     return mesh;
   };
 
-  const halo = make(0x05070c, HALO_WIDTH, 0.45, 1);
-  const line = make(0xffffff, LINE_WIDTH, 0.62, 2);
+  const halo = make(0x100822, HALO_WIDTH, 0.24, 1);
+  const line = make(0xffffff, LINE_WIDTH, 0.44, 2);
 
   const lines = new THREE.Group();
   lines.add(halo, line);
