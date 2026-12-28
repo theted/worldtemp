@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { UNLISTED } from './unlisted';
 import { dataFetch } from './cache';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -206,29 +207,40 @@ function anchorFor(name: string, geometry: Polygon | MultiPolygon): CountryAncho
 // names of places
 // -----------------------------------------------------------------------------------------------
 
-/** What to call a point: its country, the country whose coast it is off, or null for open sea. */
-export type NameAt = (lon: number, lat: number, isLand: boolean) => string | null;
+/** What to call a point: its country, or what it is near, or null when nothing is. */
+export type NameAt = (lon: number, lat: number, landAt: LandAt) => string | null;
+export type LandAt = (lon: number, lat: number) => boolean;
 
-/**
- * How far from a drawn border a point may be and still take its name, in degrees of arc.
- *
- * The outlines are 1:110m and the land mask is thirty times finer, so a harbour city or a small
- * island is often outside every polygon while being plainly on land.
- */
-const NEAR_LAND = 1.5;
-const NEAR_SEA = 3;
+/** How far from a border a point may be and still be called near it, in degrees of arc. */
+const NEAR = 3;
+
+/** How far to walk over land looking for the outline a point belongs to, in steps of a land cell. */
+const STEP = 1 / 6;
+const WALK = 9;
 
 type Countrylike = { type: string; properties: unknown; geometry: Polygon | MultiPolygon };
+
+/** Russia and Fiji cross the date line. Carry on past 180° there instead of jumping to −180°. */
+const unwrap = (ring: Position[]) => {
+  let turn = 0;
+  return ring.map(([lon, lat], i): [number, number] => {
+    const step = i > 0 ? lon! - ring[i - 1]![0]! : 0;
+    if (Math.abs(step) > 180) turn -= Math.sign(step) * 360;
+    return [lon! + turn, lat!];
+  });
+};
 
 export const createNameAt = (features: readonly Countrylike[]): NameAt => {
   const countries = features.flatMap(({ properties, geometry }) => {
     const name = (properties as { name?: string } | null)?.name;
     if (!name) return [];
     const polys = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-    return [{ name: FULL_NAMES[name] ?? name, rings: polys.flat() as [number, number][][] }];
+    return [{ name: FULL_NAMES[name] ?? name, rings: polys.flat().map(unwrap) }];
   });
 
-  /** Even-odd over every ring at once, so a hole (Lesotho in South Africa) is outside. */
+  /**
+   * Even-odd over every ring at once, so a hole (Lesotho in South Africa) is outside.
+   */
   const contains = (rings: [number, number][][], lon: number, lat: number) => {
     let inside = false;
     for (const ring of rings) {
@@ -259,19 +271,56 @@ export const createNameAt = (features: readonly Countrylike[]): NameAt => {
     return best;
   };
 
-  return (lon, lat, isLand) => {
-    // Its outline goes round the pole instead of enclosing it, so on a flat map it has no inside.
-    if (isLand && lat < -60) return 'Antarctica';
-    const inside = countries.find((c) => contains(c.rings, lon, lat));
-    if (inside && isLand) return inside.name;
-    let near: { name: string; d: number } | null = null;
-    for (const { name, rings } of countries) {
-      const d = distance(rings, lon, lat);
-      if (d < (near?.d ?? (isLand ? NEAR_LAND : NEAR_SEA))) near = { name, d };
+  const holds = ({ rings }: { rings: [number, number][][] }, lon: number, lat: number) =>
+    [lon, lon + 360, lon - 360].some((x) => contains(rings, x, lat));
+  const inside = (lon: number, lat: number) => countries.find((c) => holds(c, lon, lat))?.name;
+
+  /**
+   * The outlines are 1:110m and the land mask is thirty times finer, so a harbour city is often
+   * outside every polygon while being plainly on land. Walk from it over land to the first outline
+   * it reaches. An island never gets there, which is right: the nearest border is not its owner.
+   */
+  const reach = (lon: number, lat: number, landAt: LandAt) => {
+    const seen = new Set(['0,0']);
+    let edge = [[0, 0]];
+    for (let step = 0; step < WALK && edge.length > 0; step++) {
+      const next: number[][] = [];
+      for (const [i, j] of edge) {
+        for (const [x, y] of [[i! + 1, j!], [i! - 1, j!], [i!, j! + 1], [i!, j! - 1]]) {
+          const key = `${x},${y}`;
+          const [atLon, atLat] = [((lon + x! * STEP + 540) % 360) - 180, lat + y! * STEP];
+          if (seen.has(key) || !landAt(atLon, atLat)) continue;
+          seen.add(key);
+          const name = inside(atLon, atLat);
+          if (name) return name;
+          next.push([x!, y!]);
+        }
+      }
+      edge = next;
     }
-    if (isLand) return near?.name ?? null;
-    const coast = inside?.name ?? near?.name;
-    return coast ? `Sea off ${coast}` : null;
+    return undefined;
+  };
+
+  /** Land to the climate data, which has air temperatures over lakes, and to nobody else. */
+  const caspian = (lon: number, lat: number) =>
+    lat > 36.5 && lat < 47 && lon > 46.7 && lon < 54.2 ? 'Caspian Sea' : undefined;
+
+  return (lon, lat, landAt) => {
+    const isLand = landAt(lon, lat);
+    if (isLand) {
+      // Its outline goes round the pole instead of enclosing it, so on a flat map it has no inside.
+      if (lat < -60) return 'Antarctica';
+      const k = Math.cos((lat * Math.PI) / 180);
+      const unlisted = UNLISTED.find(([, y, x, r]) => Math.hypot(lat - y, (lon - x) * k) <= r);
+      const name = unlisted?.[0] ?? inside(lon, lat) ?? caspian(lon, lat) ?? reach(lon, lat, landAt);
+      if (name) return name;
+    }
+    let near: { name: string; d: number } | null = null;
+    for (const country of countries) {
+      const d = holds(country, lon, lat) ? 0 : distance(country.rings, lon, lat);
+      if (d < (near?.d ?? NEAR)) near = { name: country.name, d };
+    }
+    return near && `${isLand ? 'Island near' : 'Sea off'} ${near.name}`;
   };
 };
 

@@ -1,5 +1,5 @@
 import { dateToMonth, monthToDayOfYear } from './calendar';
-import { dayLength, formatDuration, solarDeclination } from './sun';
+import { dayLength, solarDeclination } from './sun';
 
 /**
  * What a pinned place has to say for itself: its year, and when the light turns.
@@ -29,26 +29,34 @@ export interface Extreme {
   value: number;
 }
 
-/** The lowest and highest value of a list, the first one winning a tie; null while any is missing. */
+/**
+ * The lowest and highest value of a year, or null while any of it is missing.
+ *
+ * Where a value holds for several days running, the extreme is the middle of them, counting round
+ * the turn of the year: the polar night has no shortest day, and its midpoint is the solstice.
+ */
 export const extremes = (
   values: readonly (number | null)[],
   first = 0,
 ): { low: Extreme; high: Extreme } | null => {
-  let low: Extreme | null = null;
-  let high: Extreme | null = null;
-  for (const [i, value] of values.entries()) {
-    if (value === null) return null;
-    if (!low || value < low.value) low = { at: i + first, value };
-    if (!high || value > high.value) high = { at: i + first, value };
-  }
-  return low && high ? { low, high } : null;
+  const n = values.length;
+  const known = values.filter((v) => v !== null);
+  if (n === 0 || known.length < n) return null;
+  const middleOf = (value: number): Extreme => {
+    let start = known.indexOf(value);
+    if (start === 0) while (start > -n && known[(start - 1 + n) % n] === value) start--;
+    let end = start;
+    while (end - start < n - 1 && known[(end + 1 + n) % n] === value) end++;
+    return { at: ((Math.floor((start + end) / 2) + n) % n) + first, value };
+  };
+  return { low: middleOf(Math.min(...known)), high: middleOf(Math.max(...known)) };
 };
 
 /** Under this much difference between the longest and shortest day, there is no turn worth naming. */
 export const STEADY_HOURS = 1 / 6;
 
 export type Light =
-  | { kind: 'steady'; hours: number }
+  | { kind: 'steady' }
   /** `until` is the first day it stops being true, as a day of the year. */
   | { kind: 'longer' | 'shorter' | 'sun-up' | 'sun-down'; until: number };
 
@@ -63,9 +71,7 @@ export const lightOn = (year: readonly number[], dayOfYear: number): Light => {
   const at = (day: number) => year[(((day - 1) % DAYS) + DAYS) % DAYS]!;
   const wrap = (day: number) => (((day - 1) % DAYS) + DAYS) % DAYS + 1;
   const range = extremes(year)!;
-  if (range.high.value - range.low.value < STEADY_HOURS) {
-    return { kind: 'steady', hours: at(dayOfYear) };
-  }
+  if (range.high.value - range.low.value < STEADY_HOURS) return { kind: 'steady' };
 
   const now = at(dayOfYear);
   const next = at(dayOfYear + 1);
@@ -85,7 +91,7 @@ export const lightOn = (year: readonly number[], dayOfYear: number): Light => {
 export const lightSentence = (light: Light, date: (dayOfYear: number) => string): string => {
   switch (light.kind) {
     case 'steady':
-      return `${formatDuration(light.hours)} of light, all year`;
+      return 'About 12 hours of light, all year';
     case 'sun-up':
       return `The sun stays up until ${date(light.until)}`;
     case 'sun-down':

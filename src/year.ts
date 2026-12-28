@@ -204,7 +204,7 @@ export const createYear = (axis: YearAxis, seek: (month: number) => void): YearC
             x: axis.along(dayToMonth(day, axis.months)) * width,
             value,
           }))
-        : [{ text: `${formatDuration(sun.low.value)} of light, all year`, x: width / 2, value: 24 }];
+        : [{ text: 'About 12 hours of light, all year', x: width / 2, value: 24 }];
       for (const { text, x, value } of notes) {
         const node = svg('text', { 'text-anchor': 'middle', y: height - 4.5, class: value > 12 ? 'curve__by-day' : 'curve__by-night' });
         node.textContent = text;

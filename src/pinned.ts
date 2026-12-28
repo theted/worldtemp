@@ -104,10 +104,11 @@ export const createPinned = (
     place = p;
     hours = daylightYear(p.lat);
     const { isLand } = field.sampleAt(p.lon, p.lat, globe.month);
-    name = nameAt?.(p.lon, p.lat, isLand) ?? (nameAt ? (isLand ? 'A small island' : 'Open sea') : '');
+    const landAt = (lon: number, lat: number) => field.sampleAt(lon, lat, globe.month).isLand;
+    name = nameAt?.(p.lon, p.lat, landAt) ?? (nameAt ? (isLand ? 'A small island' : 'Open sea') : '');
     // Before the borders are in there is no name to give, and coordinates are never wrong.
     nameEl.textContent = name || formatLonLat(p.lon, p.lat);
-    atEl.textContent = `${formatLonLat(p.lon, p.lat)}, ${isLand ? 'air over land' : 'sea surface'}`;
+    atEl.textContent = `${formatLonLat(p.lon, p.lat)}, ${isLand ? 'air temperature' : 'sea temperature'}`;
     drawnFor = shareFor = '';
   };
 

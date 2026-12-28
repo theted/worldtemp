@@ -867,6 +867,7 @@ export const mountUi = (
 
     paintLegend();
     pinned.update();
+    root.classList.toggle('alike', globe.alike);
     if (globe.place) {
       const { lo, hi } = globe.window;
       const value = globe.spec.id === 'daylight'
@@ -888,7 +889,8 @@ export const mountUi = (
     tip.classList.remove('hidden');
 
     if (document.activeElement?.matches('canvas')) {
-      const words = `${nameAt?.(h.lon, h.lat, isLand) ?? (isLand ? 'Land' : 'Open sea')}, ${formatLonLat(h.lon, h.lat)}, ${readingAt(h)}`;
+      const landAt = (lon: number, lat: number) => field.sampleAt(lon, lat, globe.month).isLand;
+      const words = `${nameAt?.(h.lon, h.lat, landAt) ?? (isLand ? 'Land' : 'Open sea')}, ${formatLonLat(h.lon, h.lat)}, ${readingAt(h)}`;
       if (words !== spoken) say(() => words);
       spoken = words;
     }
