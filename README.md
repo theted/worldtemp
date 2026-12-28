@@ -5,12 +5,16 @@ seasons move across the planet.
 
 ![The globe in mid-January, turned to Asia: Siberia deep purple at 35 below, the tropics pale yellow, a hover readout of 24.9 °C over southern India, and the colour legend and year scrubber along the bottom](docs/screenshot.webp)
 
+Click or tap a place to pin it. The timeline grows a curve of that place's year on the scrubber's
+own axis, and **Same temperature** lights up everywhere on Earth that is like it on that date.
+
 Everything is served from disk. Once the page has loaded there are no network requests at all.
 
 ```bash
 npm install
 npm run data     # one-off: downloads sources and bakes 12 PNGs (~3.2 GB down, a few minutes)
 npm run dev
+npm test         # the sun, the calendar, links, place names, and readings against the raw PNGs
 ```
 
 `npm run data` only needs running once — its output is committed, so a fresh clone can go straight
@@ -23,9 +27,13 @@ fetches nothing it already has.
 | | |
 |---|---|
 | drag | rotate |
-| scroll / pinch / `+` and `−` buttons | zoom |
+| scroll / pinch / `+` and `−` keys or buttons | zoom |
 | crosshair button | reset the globe to the opening view |
 | hover | read the temperature, and the sunrise/sunset, under the cursor |
+| click / tap | pin a place: its year, its light and a link to it |
+| `s` | light up everywhere with the pinned place's temperature, or its hours of daylight |
+| `Esc` | unpin |
+| `tab` to the globe, then arrows and `enter` | turn it, and pin the place in the ring |
 | slider / `←` `→` | scrub the year (hold `shift` for whole months) |
 | month name / chevrons | jump to the middle of a month / step one month |
 | `space` | play / pause |
@@ -59,7 +67,12 @@ tell apart" — a full-spectrum ramp whose lightness, unlike `jet`, climbs monot
 invents an edge where the data is smooth. **Magma**, **plasma** and **viridis** are the perceptually
 uniform sequential set, and **mono** has no hue at all, which is the quickest way to tell a real
 pattern from an artefact of the palette. Camera, month and every setting are kept in
-`localStorage`, so a reload puts you back where you were.
+`localStorage`, so a reload puts you back where you were. While a place is pinned the address holds
+it too, with the date, the mode and the view, so copying the address copies the picture:
+`#place=59.33,18.07&date=12-28&view=45.00,15.00,1.00`, latitude first.
+
+Without WebGL 2 there is a flat map of the same data instead of the globe, with the date slider and
+the readings. With `prefers-reduced-motion` the opening move, the glides and the twinkle are off.
 
 It opens centred on Europe, at today's date. Because a monthly mean describes the middle of its
 month, "today" is a position *between* two samples — 30 August sits about half way from the August
@@ -72,11 +85,11 @@ field toward the September one, and the readout says so.
 | Land | [WorldClim 2.1 / CRU-TS 4.09](https://www.worldclim.org/data/monthlywth.html) 10′, averaged here | 2160 × 1080 | 2015–2024 | 2 m air temperature |
 | Antarctica | [WorldClim 2.1](https://www.worldclim.org/data/worldclim21.html) `tavg` 10′ | 2160 × 1080 | 1970–2000 | 2 m air temperature |
 | Ocean | [NOAA OISST v2.1](https://psl.noaa.gov/data/gridded/data.noaa.oisst.v2.highres.html) monthly means, averaged here | 1440 × 720 | 2015–2024 | sea surface temperature |
-| Relief | [Natural Earth shaded relief](https://www.naturalearthdata.com/downloads/10m-shaded-relief/10m-shaded-relief-basic/) 1:10m, from SRTM Plus | 10800 × 5400 | — | hillshade |
-| Coastline | [Natural Earth land](https://github.com/topojson/world-atlas) 1:10m, rasterised here | 10800 × 5400 | — | land coverage |
+| Relief | [Natural Earth shaded relief](https://www.naturalearthdata.com/downloads/10m-shaded-relief/10m-shaded-relief-basic/) 1:10m, from SRTM Plus | 5400 × 2700 | — | hillshade |
+| Coastline | [Natural Earth land](https://github.com/topojson/world-atlas) 1:10m, rasterised here | 5400 × 2700 | — | land coverage |
 
 The two terrain rasters are written as separate single-channel PNGs rather than one interleaved
-image, which is worth about 40% of the size — 11.2 MB against 19. PNG predicts each byte from its
+image, which is worth about 40% of the size. PNG predicts each byte from its
 neighbour along the row, and a hillshade's fine texture is the hardest thing here to predict, so
 putting three unrelated bytes between every pair the filter could have used costs real space.
 
@@ -213,6 +226,38 @@ first: percentile clipping so one stray sample can't seize the scale, exponentia
 window settles like a camera's auto-exposure instead of strobing, and a minimum span so uniform
 ocean doesn't get amplified into noise.
 
+**The scrubber is the axis of the curve.** A pinned place's year is drawn in the timeline, directly
+above the slider and to the same scale, so the thumb is the cursor of both and there is no second
+axis to read. [`src/year.ts`](src/year.ts) fills it with the legend's own colours, so the curve, the
+bar and the globe say the same thing, and never stretches less than 16 °C over its height: a
+Singapore year looks as flat as it is. Under it runs a band of light, from the shortest day to the
+longest. The points are the monthly means joined by straight lines, which is exactly what the
+shader draws between them.
+
+**"Same temperature" is a comparison, not a colour.** The shader is handed the pinned value and
+lights every fragment within 1 °C of it, land against land and sea against sea, because air at 2 m
+and the surface of the water are different measurements. Finding the same band by eye from the
+colours is guesswork, since the ramp moves with the view. The share in words is counted over the
+raster, each cell weighted by its area. In daylight mode it is the belt with the same day length,
+within 15 minutes.
+
+**The nearest border is not the owner.** The 1:110m outlines leave out every state smaller than
+Luxembourg and most islands, so [`src/unlisted.ts`](src/unlisted.ts) lists those: going by the
+nearest border, Lesbos would be in Turkey and Singapore in Malaysia. Any other land outside an
+outline takes a country's name only if it can be reached from there over land cells, and is
+otherwise "near" it.
+
+**The first picture needs two months, not twelve.** The date on the scrubber sits between two
+monthly fields, so those load first, the globe goes up, and the other ten follow outwards from the
+date. Borders and relief come in behind it: neither changes a number. Until a month is in, its name
+is dimmed, the globe shows bare ground for it and the reading says so. Decoding happens in a worker
+([`src/decode.worker.ts`](src/decode.worker.ts)), so nothing of this drops a frame.
+
+**A frame is drawn when something changed.** The loop in `globe.ts` compares everything that goes
+into the picture with the last one drawn and goes to sleep when nothing differs. A globe left
+standing costs nothing, where it used to cost as much as one being turned. The stars are why it
+could not before, so they now twinkle only while the picture is moving anyway.
+
 **Country names are DOM text, not geometry.** Real text rendering stays crisp at every zoom,
 inherits the page font, and needs no glyph atlas, no SDF shader and no committed font file — which
 matters when the app has to work with no network at all. The cost is that every visible label is
@@ -264,7 +309,7 @@ the palette are all continuous, so cross-fading them reads as movement. A temper
 a duration would pass through values that are neither, under a legend labelling them in one unit or
 the other — so the switch is a cut, and the auto-exposure is told to snap rather than ease across.
 
-**Terrain is a second raster, five times finer, and that is the point.** What looks wrong about a
+**Terrain is a second raster, two and a half times finer, and that is the point.** What looks wrong about a
 coastline at full zoom is not blur. The shader draws it as the half-way crossing of a bilinear mask
 and sizes the line with `fwidth`, a screen-space derivative, so the line stays one or two pixels
 wide however far you zoom in. What degrades is the *contour it traces*: at 10 arcmin the half-way
@@ -274,7 +319,7 @@ soft scallops. `controls.minDistance` puts about 1 arcmin under a pixel at full 
 
 Coastline detail has nothing to do with how finely temperature is known, though, so it need not be
 bought at the temperature field's twelve layers. [`src/terrain.ts`](src/terrain.ts) loads one extra
-2-arcmin raster carrying a hillshade and a land coverage mask, and the shader takes the shoreline,
+4-arcmin raster carrying a hillshade and a land coverage mask, and the shader takes the shoreline,
 the land/sea brightness step and the ocean mute from that instead. The temperature mask still
 decides which *measurement* the readout reports, because that genuinely is a 10-arcmin fact; the
 terrain raster decides only what is drawn.
@@ -289,8 +334,8 @@ The mask is rasterised rather than sampled, from the same Natural Earth land pol
 come from — so the shoreline and the country outlines are finally derived from one source. A
 scanline fill with an active edge table keeps the cost proportional to the edges crossing each row
 rather than to every edge for every row. It is sampled 4 × 4 per output cell, because a one-bit mask
-would put the contour on a staircase of whole 2-arcmin cells; coverage fractions locate it to about
-half an arcmin.
+would put the contour on a staircase of whole 4-arcmin cells; coverage fractions locate it to about
+one arcmin.
 
 **Two things go wrong at the antimeridian, and a parity check cannot see either.** world-atlas does
 not cut its polygons at ±180, so eleven segments in the 1:10m land layer step straight across it —
@@ -430,25 +475,26 @@ the sunrise under the cursor is always the sunrise for the date printed beside t
   too, but they are never used. The alternative would have the readout announce `land · 2 m air`
   over a pixel drawn and muted as sea.
 - **The drawn coastline and the reported measurement disagree by up to a cell.** The shoreline is
-  now 2-arcmin and the temperature mask is still 10-arcmin, so within roughly 9 km of a coast the
+  4-arcmin and the temperature mask is still 10-arcmin, so within roughly 9 km of a coast the
   readout can say `ocean · sea surface` over a pixel drawn as land. Halving `REL_W`/`REL_H` in
   `scripts/build-data.ts` trades detail back for consistency; raising them costs VRAM.
-- **Reloads are free after the first.** The ~18 MB of rasters go into Cache Storage under a name
+- **Reloads are free after the first.** The ~10 MB of rasters go into Cache Storage under a name
   taken from a digest of every file the build wrote, which `npm run data` stamps into `meta.json`.
   Rebuilding the data therefore invalidates the cache by construction rather than by convention, and
   a stale raster cannot be served alongside a fresh manifest because the two are the same fact.
   `meta.json` is never cached, since it carries the key.
-- Requires WebGL 2 (`sampler2DArray`). The temperature field is ~56 MB of VRAM and the terrain
-  raster another ~117 MB, both fixed regardless of zoom. On disk the terrain is 11.2 MB, most of it
-  the hillshade. Both levers are one constant each in `scripts/build-data.ts`: halving `REL_W`/
-  `REL_H` gives 4 arcmin for 2.7 MB and 29 MB of VRAM, and quantising the shade to 64 levels saves
-  a further 30% with no visible change, since it is decoration rather than data.
+- The globe needs WebGL 2 (`sampler2DArray`). The temperature field is ~56 MB of VRAM and the terrain
+  raster another ~29 MB, both fixed regardless of zoom. On disk the terrain is 2.9 MB, most of it
+  the hillshade. The grid is one constant pair in `scripts/build-data.ts`: doubling `REL_W`/`REL_H`
+  gives 2 arcmin for about four times the download and the VRAM.
 
 ## Layout
 
 ```
+src/main.ts             the start order, what is remembered, and what happens when it fails
 scripts/build-data.ts   fetch → average → composite → encode; asserts the land mask, then georeferencing
-src/field.ts            decodes the PNGs once, feeding both the GPU texture and the hover sampler
+src/field.ts            the twelve months, nearest first, feeding both the GPU texture and the readings
+src/decode.ts           hands PNGs to a worker and gets bytes back; decode.worker.ts is the worker
 src/terrain.ts          the hillshade and coastline raster — scenery, never sampled on the CPU
 src/geo.ts              the sphere/raster convention, in one place
 src/calendar.ts         the month axis: scrubber position ↔ day of the year, in one place
@@ -458,11 +504,18 @@ src/exposure.ts         auto-exposure: what is the hottest and coldest thing on 
 src/globe.ts            scene, shader, camera framing, raycast hover
 src/stars.ts            the starfield, one draw call over a pool the amount slider draws a prefix of
 src/ramp.ts             both colour ramps — single source of truth for shader and legend
-src/countries.ts        TopoJSON → border lines and label anchors, from one fetch and one parse
+src/place.ts            a pinned place without any screen: extremes, the turn of the light, links
+src/pinned.ts           its name, reading and words, inside the timeline
+src/year.ts             its curve, on the scrubber's axis
+src/share.ts            how much of the Earth has a day this long, and how to say a share
+src/flat.ts             the flat map for browsers without WebGL 2, loaded only there
+src/countries.ts        TopoJSON → border lines, label anchors and the name of any point
+src/unlisted.ts         the states and islands the outlines leave out
 src/labels.ts           country names: project, cull, declutter, place
 src/elevation.ts        real heights, for displacement — the hillshade is a derivative, not a height
 src/cache.ts            the rasters in Cache Storage, keyed by a digest of the build that wrote them
 src/persist.ts          camera and settings in localStorage, with every access guarded
+test/                   run by `npm test`, against values worked out another way
 src/ui.ts               masthead, settings and about, legend, transport, tooltip
 .github/workflows/      build and publish to S3 on every push to master
 ```
@@ -488,7 +541,7 @@ The bundle is uploaded in three passes, because its two halves want opposite cac
 | `index.html`, `data/*`, `geo/*` | `max-age=0, must-revalidate` |
 
 Vite fingerprints everything under `assets/`, so those URLs can never mean two different things and
-they get the maximum. The rasters are the interesting case: they are 9.5 MB and they never change
+they get the maximum. The rasters are the interesting case: they are 10 MB and they never change
 between builds, which sounds like the textbook argument for a long TTL, and it is wrong here. The
 app caches them itself in Cache Storage under a key derived from `meta.json`'s digest, so a reload
 already costs no download; an HTTP cache permitted to serve a stale PNG would let a *new* cache
@@ -536,8 +589,8 @@ control** (letting it update the bucket policy for you), **Redirect HTTP to HTTP
 `index.html`, and `world.sundbergsolutions.se` as an alternate domain name with the certificate
 above.
 
-Compression is worth checking rather than assuming: it takes the JS bundle from 611 kB to about
-160 kB and the TopoJSON from 112 kB to about 30 kB. It does nothing for the PNGs, which are already
+Compression is worth checking rather than assuming: it takes the JS bundle from 645 kB to about
+175 kB and the TopoJSON from 108 kB to about 39 kB. It does nothing for the PNGs, which are already
 compressed.
 
 Finally, an IAM user for the workflow with exactly this policy and nothing more:
