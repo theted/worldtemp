@@ -640,6 +640,8 @@ export const mountUi = (
     // To a hundredth of a degree, about a kilometre: what a link carries, so both say the same.
     const [x, y] = [lon, lat].map((n) => Math.round(n * 100) / 100) as [number, number];
     setPlace({ lon: x, lat: y });
+    // The legend has just marked where on the scale this place is.
+    reveal();
   });
 
   let hideTimer: number;
