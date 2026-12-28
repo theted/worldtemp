@@ -17,7 +17,7 @@
   "tMin": -70,
   "tMax": 42,
   "encoding": "R = (T - tMin) / (tMax - tMin) * 255; G = land mask (255 land / 0 water)",
-  "version": "6c72a35e6ae01176",
+  "version": "91ae4d695c99d552",
   "quantisationC": 0.44,
   "observed": {
     "min": -68.46,

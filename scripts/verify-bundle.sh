@@ -11,5 +11,5 @@ DIST="${1:-dist}"
 test -f "$DIST/data/meta.json"
 test -f "$DIST/geo/countries-110m.json"
 
-months=$(ls "$DIST"/data/tavg_*.png | wc -l)
+months=$(ls "$DIST"/data/tavg_*.webp | wc -l)
 test "$months" -eq 12 || { echo "expected 12 monthly rasters, found $months"; exit 1; }

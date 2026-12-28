@@ -32,7 +32,7 @@ export const loadElevation = async (
   decode: Decode,
   base = import.meta.env.BASE_URL,
 ): Promise<Elevation> => {
-  const gray = await decode(width, height, [{ url: `${base}data/elevation.png`, channels: [0] }]);
+  const gray = await decode(width, height, [{ url: `${base}data/elevation.webp`, channels: [0] }]);
 
   const texture = new THREE.DataTexture(gray, width, height, THREE.RedFormat);
   texture.minFilter = THREE.LinearFilter;

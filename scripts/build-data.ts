@@ -1,5 +1,5 @@
 /**
- * Bakes monthly average-temperature climatology into 12 PNGs the app serves locally.
+ * Bakes monthly average-temperature climatology into 12 images the app serves locally.
  *
  * Three sources are composited onto one 2160x1080 equirectangular grid:
  *
@@ -22,7 +22,7 @@
  * are filled by growing the sea in over them -- see the dilation pass below. The script asserts
  * zero unfilled pixels before writing, because a hole would render as a hard artifact.
  *
- * Downloads are cached in data/raw/ and gitignored; the derived PNGs are committed, so the app runs
+ * Downloads are cached in data/raw/ and gitignored; the derived images are committed, so the app runs
  * after a clone with no network access at all.
  */
 
@@ -36,11 +36,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { fromArrayBuffer } from 'geotiff';
-import { PNG } from 'pngjs';
 import { feature } from 'topojson-client';
 import type { GeometryObject, Topology } from 'topojson-specification';
 import type { Feature, FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson';
 import { readOisstNormals } from './oisst.ts';
+import { readRaster, writeRaster } from './raster.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RAW = path.join(ROOT, 'data/raw');
@@ -753,31 +753,16 @@ async function main() {
   const coast = rasteriseLand(JSON.parse(landBuf.toString('utf8')) as Topology);
 
   {
-    // Two single-channel files rather than one interleaved image, which is worth six times the size
-    // here. PNG predicts each byte from its neighbour along the row, and a hillshade's fine texture
-    // is the hardest thing in this project to predict; interleaving it with a mask and two constant
-    // channels puts three unrelated bytes between each pair it could have used, and the filter stops
-    // paying for itself. The same two rasters written separately compress to under a fifth.
+    // Separate single-channel files rather than one interleaved image: each byte is predicted from
+    // its neighbours, and a hillshade's fine texture is the hardest thing in this project to predict.
+    // Interleaving it with a mask put unrelated bytes in between, at several times the size.
     let bytes = 0;
     for (const [name, data, w, h] of [
-      ['relief.png', relief, REL_W, REL_H],
-      ['landmask.png', coast, REL_W, REL_H],
-      ['elevation.png', elevation, ELEV_W, ELEV_H],
+      ['relief.webp', relief, REL_W, REL_H],
+      ['landmask.webp', coast, REL_W, REL_H],
+      ['elevation.webp', elevation, ELEV_W, ELEV_H],
     ] as const) {
-      const png = new PNG({ width: w, height: h });
-      for (let i = 0; i < w * h; i++) png.data[i] = data[i]!;
-      // `inputColorType` is what says how `png.data` is laid out, and it is not optional here: the
-      // constructor always allocates four bytes per pixel whatever colour type it is handed, so a
-      // buffer filled one byte per pixel is read four bytes at a time unless this says otherwise.
-      // The result still compresses to about the size a real hillshade would, which is exactly why
-      // checking the file size is not checking the file.
-      const buf = PNG.sync.write(png, {
-        deflateLevel: 9,
-        filterType: -1,
-        colorType: 0,
-        inputColorType: 0,
-      });
-      await writeFile(path.join(OUT, name), buf);
+      const buf = await writeRaster(path.join(OUT, name), data, w, h);
       stamp.update(buf);
       bytes += buf.length;
       console.log(`  ${name.padEnd(13)} ${mb(buf.length)}`);
@@ -787,21 +772,21 @@ async function main() {
     // wrong in a way that still produces a plausible file: the coastline vanishes, the hillshade
     // flattens and the ocean toggle stops working, all silently, all from one packing mistake.
     for (const [name, checks] of [
-      ['relief.png', [['mid Atlantic', -40, 30, RELIEF_FLAT, RELIEF_FLAT]]],
-      ['landmask.png', [
+      ['relief.webp', [['mid Atlantic', -40, 30, RELIEF_FLAT, RELIEF_FLAT]]],
+      ['landmask.webp', [
         ['mid Atlantic', -40, 30, 0, 8],
         ['Sahara', 10, 24, 247, 255],
         ['mid Pacific', -150, 0, 0, 8],
       ]],
       // Sea level at sea, and the Himalaya unmistakably the highest thing on the grid.
-      ['elevation.png', [
+      ['elevation.webp', [
         ['mid Atlantic', -40, 30, 0, 0],
         ['Netherlands', 5.5, 52.2, 0, 6],
         ['Himalaya', 86.9, 28.5, 100, 220],
         ['Altiplano', -68, -20, 80, 190],
       ]],
     ] as const) {
-      const img = PNG.sync.read(await readFile(path.join(OUT, name)));
+      const img = await readRaster(path.join(OUT, name));
       for (const [where, lon, lat, lo, hi] of checks) {
         const x = Math.floor(((lon + 180) / 360) * img.width);
         const y = Math.floor(((90 - lat) / 180) * img.height);
@@ -985,23 +970,20 @@ async function main() {
   let bytes = 0;
   for (let m = 0; m < MONTHS; m++) {
     const { temp, land } = fields[m]!;
-    const png = new PNG({ width: W, height: H });
+    const rgb = new Uint8Array(W * H * 3);
     for (let i = 0; i < W * H; i++) {
       const t = Math.min(Math.max(temp[i]!, T_MIN), T_MAX);
-      const o = i * 4;
-      png.data[o] = Math.round(((t - T_MIN) / (T_MAX - T_MIN)) * 255);
-      png.data[o + 1] = land[i]!;
-      png.data[o + 2] = 0;
-      png.data[o + 3] = 255;
+      const o = i * 3;
+      rgb[o] = Math.round(((t - T_MIN) / (T_MAX - T_MIN)) * 255);
+      rgb[o + 1] = land[i]!;
     }
-    const buf = PNG.sync.write(png, { deflateLevel: 9, filterType: -1 });
-    const name = `tavg_${String(m + 1).padStart(2, '0')}.png`;
-    await writeFile(path.join(OUT, name), buf);
+    const name = `tavg_${String(m + 1).padStart(2, '0')}.webp`;
+    const buf = await writeRaster(path.join(OUT, name), rgb, W, H);
     stamp.update(buf);
     bytes += buf.length;
     process.stdout.write(`  ${name}  ${mb(buf.length)}          \r`);
   }
-  console.log(`  12 PNGs, ${mb(bytes)} total                    `);
+  console.log(`  12 rasters, ${mb(bytes)} total                    `);
 
   const period = `${CLIM_FROM}–${CLIM_TO}`;
   const meta = {

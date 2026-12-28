@@ -144,7 +144,7 @@ export const loadField = async (
   };
 
   const load = async (m: number): Promise<void> => {
-    const url = `${base}data/tavg_${String(m + 1).padStart(2, '0')}.png`;
+    const url = `${base}data/tavg_${String(m + 1).padStart(2, '0')}.webp`;
     const layer = await decode(W, H, [{ url, channels: [0, 1] }]);
     packed.set(layer, m * W * H * 2);
     have[m] = true;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
-import { PNG } from 'pngjs';
+import { readRaster } from '../scripts/raster';
 import { createNameAt } from '../src/countries';
 import { UNLISTED } from '../src/unlisted';
 import { dateToMonth, dayToDateLabel, monthToDayOfYear } from '../src/calendar';
@@ -97,7 +97,7 @@ test('a link that makes no sense is no link, and a part that makes none is left 
 const topo = JSON.parse(readFileSync('public/geo/countries-110m.json', 'utf8')) as Topology<{ countries: GeometryCollection }>;
 const nameAt = createNameAt((feature(topo, topo.objects.countries) as unknown as { features: Parameters<typeof createNameAt>[0] }).features);
 
-const january = PNG.sync.read(readFileSync('public/data/tavg_01.png'));
+const january = await readRaster('public/data/tavg_01.webp');
 const landAt = (lon: number, lat: number) => {
   const x = Math.min(Math.floor((lon + 180) * 6), january.width - 1);
   const y = Math.min(Math.floor((90 - lat) * 6), january.height - 1);
