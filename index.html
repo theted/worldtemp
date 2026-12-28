@@ -5,10 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Worldtemp — interactive climate atlas</title>
     <meta name="description" content="Explore average monthly temperature and hours of daylight on an interactive globe." />
+    <meta name="theme-color" content="#080a14" />
     <link rel="icon" href="/worldtemp.svg" />
+    <link rel="preload" href="/data/meta.json" as="fetch" crossorigin />
   </head>
   <body class="h-full overflow-hidden bg-ink">
-    <div id="app" class="relative h-full w-full"></div>
+    <div id="app" class="relative h-full w-full">
+      <div class="splash" role="status">
+        <p class="brand">Worldtemp</p>
+        <p>Fetching this month’s temperatures</p>
+        <noscript><p>The globe is drawn with JavaScript, which is switched off here.</p></noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
     <!-- Visit counter: daily totals only, no cookies or stored IPs (theted/tracking-pixel). Counted
          only when loaded from world.sundbergsolutions.se, so the dev server is ignored. -->

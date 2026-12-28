@@ -40,13 +40,14 @@ export interface Labels {
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
+    centreY: number,
     radius: number,
     enabled: boolean,
   ): void;
   dispose(): void;
 }
 
-export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): Labels {
+export const createLabels = (container: HTMLElement, anchors: CountryAnchor[]): Labels => {
   const layer = document.createElement('div');
   layer.className = 'pointer-events-none absolute inset-0 overflow-hidden';
   container.appendChild(layer);
@@ -84,6 +85,7 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
+    centreY: number,
     globeRadius: number,
     enabled: boolean,
   ) => {
@@ -120,7 +122,7 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
 
       // The anchor can be visible even when the far corner of the name hangs out in space.
       const dx = Math.abs(x - width / 2) + s.w / 2;
-      const dy = Math.abs(y - height / 2) + s.h / 2;
+      const dy = Math.abs(y - centreY) + s.h / 2;
       if (dx * dx + dy * dy > globeRadius * globeRadius) continue;
 
       s.x = x;
@@ -165,4 +167,4 @@ export function createLabels(container: HTMLElement, anchors: CountryAnchor[]): 
     update,
     dispose: () => layer.remove(),
   };
-}
+};

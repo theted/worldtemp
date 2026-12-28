@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { dataFetch } from './cache';
+import type { Decode } from './decode';
 
 /**
  * The terrain raster: a hillshade and a coastline, at five times the temperature field's detail.
@@ -18,27 +18,20 @@ export interface Terrain {
   height: number;
 }
 
-export async function loadTerrain(
+export const loadTerrain = async (
   width: number,
   height: number,
+  decode: Decode,
   base = import.meta.env.BASE_URL,
-): Promise<Terrain> {
+): Promise<Terrain> => {
   // Two single-channel files rather than one interleaved image. PNG predicts each byte from its
   // neighbour along the row, and a hillshade's fine texture is the hardest thing here to predict;
   // interleaving it with a mask and two constant channels put three unrelated bytes between every
-  // pair the filter could have used and cost six times the size. Fetched together, so the extra
-  // request costs a round trip rather than a round trip each.
-  // Sequential, not concurrent. Each decode allocates a full RGBA ImageData for the raster -- four
-  // bytes a pixel for one byte of payload -- and running the pair together doubles the peak for no
-  // gain, since both are decoded on the same main thread anyway.
-  const relief = await decodeGray(`${base}data/relief.png`, width, height);
-  const mask = await decodeGray(`${base}data/landmask.png`, width, height);
-
-  const packed = new Uint8Array(width * height * 2);
-  for (let i = 0, n = width * height; i < n; i++) {
-    packed[i * 2] = relief[i]!;
-    packed[i * 2 + 1] = mask[i]!;
-  }
+  // pair the filter could have used and cost six times the size.
+  const packed = await decode(width, height, [
+    { url: `${base}data/relief.png`, channels: [0] },
+    { url: `${base}data/landmask.png`, channels: [0] },
+  ]);
 
   const texture = new THREE.DataTexture(packed, width, height, THREE.RGFormat);
   texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -54,24 +47,4 @@ export async function loadTerrain(
   texture.needsUpdate = true;
 
   return { texture, width, height };
-}
-
-/** One grayscale PNG as a byte per pixel, taking the red channel of the decoded RGBA. */
-export async function decodeGray(url: string, width: number, height: number): Promise<Uint8Array> {
-  const res = await dataFetch(url);
-  if (!res.ok) throw new Error(`${res.status} loading ${url} \u2014 run \`npm run data\``);
-  const bitmap = await createImageBitmap(await res.blob());
-  if (bitmap.width !== width || bitmap.height !== height) {
-    throw new Error(`${url}: ${bitmap.width}\u00d7${bitmap.height}, expected ${width}\u00d7${height}`);
-  }
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('2D canvas unavailable');
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const rgba = ctx.getImageData(0, 0, width, height).data;
-
-  const out = new Uint8Array(width * height);
-  for (let i = 0, n = width * height; i < n; i++) out[i] = rgba[i * 4]!;
-  return out;
-}
+};

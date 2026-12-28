@@ -39,6 +39,24 @@ const SHORT_NAMES: Record<string, string> = {
   'United States of America': 'United States',
 };
 
+/** The same names written out, for the one place that has room for them and is read aloud. */
+const FULL_NAMES: Record<string, string> = {
+  'United States of America': 'United States',
+  'Bosnia and Herz.': 'Bosnia and Herzegovina',
+  'Central African Rep.': 'Central African Republic',
+  'Dem. Rep. Congo': 'DR Congo',
+  'Dominican Rep.': 'Dominican Republic',
+  'Eq. Guinea': 'Equatorial Guinea',
+  'Falkland Is.': 'Falkland Islands',
+  'Fr. S. Antarctic Lands': 'French Southern Lands',
+  Macedonia: 'North Macedonia',
+  'N. Cyprus': 'Northern Cyprus',
+  'S. Sudan': 'South Sudan',
+  'Solomon Is.': 'Solomon Islands',
+  'W. Sahara': 'Western Sahara',
+  eSwatini: 'Eswatini',
+};
+
 export interface CountryAnchor {
   name: string;
   /** Unit vector at the country's area-weighted centre. */
@@ -58,6 +76,9 @@ export interface Countries {
   /** Lifts the outlines onto displaced terrain; `0` puts them back on the sphere. */
   setExaggeration(k: number): void;
   anchors: CountryAnchor[];
+  nameAt: NameAt;
+  /** Fades both passes together; 1 is as drawn. */
+  setOpacity(k: number): void;
   dispose(): void;
 }
 
@@ -182,11 +203,84 @@ function anchorFor(name: string, geometry: Polygon | MultiPolygon): CountryAncho
 }
 
 // -----------------------------------------------------------------------------------------------
+// names of places
+// -----------------------------------------------------------------------------------------------
 
-export async function loadCountries(
+/** What to call a point: its country, the country whose coast it is off, or null for open sea. */
+export type NameAt = (lon: number, lat: number, isLand: boolean) => string | null;
+
+/**
+ * How far from a drawn border a point may be and still take its name, in degrees of arc.
+ *
+ * The outlines are 1:110m and the land mask is thirty times finer, so a harbour city or a small
+ * island is often outside every polygon while being plainly on land.
+ */
+const NEAR_LAND = 1.5;
+const NEAR_SEA = 3;
+
+type Countrylike = { type: string; properties: unknown; geometry: Polygon | MultiPolygon };
+
+export const createNameAt = (features: readonly Countrylike[]): NameAt => {
+  const countries = features.flatMap(({ properties, geometry }) => {
+    const name = (properties as { name?: string } | null)?.name;
+    if (!name) return [];
+    const polys = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    return [{ name: FULL_NAMES[name] ?? name, rings: polys.flat() as [number, number][][] }];
+  });
+
+  /** Even-odd over every ring at once, so a hole (Lesotho in South Africa) is outside. */
+  const contains = (rings: [number, number][][], lon: number, lat: number) => {
+    let inside = false;
+    for (const ring of rings) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i]!;
+        const [xj, yj] = ring[j]!;
+        if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+    }
+    return inside;
+  };
+
+  /** Degrees of arc to the nearest border, on a plane squeezed to fit this latitude. */
+  const distance = (rings: [number, number][][], lon: number, lat: number) => {
+    const k = Math.max(Math.cos((lat * Math.PI) / 180), 0.05);
+    const dx = (x: number) => ((((x - lon) % 360) + 540) % 360 - 180) * k;
+    let best = Infinity;
+    for (const ring of rings) {
+      for (let i = 1; i < ring.length; i++) {
+        const [ax, ay] = [dx(ring[i - 1]![0]), ring[i - 1]![1] - lat];
+        const [bx, by] = [dx(ring[i]![0]), ring[i]![1] - lat];
+        if (Math.abs(ax - bx) > 90 * k) continue; // the two ends sit on either side of the far seam
+        const len = (bx - ax) ** 2 + (by - ay) ** 2;
+        const t = len > 0 ? Math.min(Math.max(-(ax * (bx - ax) + ay * (by - ay)) / len, 0), 1) : 0;
+        best = Math.min(best, Math.hypot(ax + (bx - ax) * t, ay + (by - ay) * t));
+      }
+    }
+    return best;
+  };
+
+  return (lon, lat, isLand) => {
+    // Its outline goes round the pole instead of enclosing it, so on a flat map it has no inside.
+    if (isLand && lat < -60) return 'Antarctica';
+    const inside = countries.find((c) => contains(c.rings, lon, lat));
+    if (inside && isLand) return inside.name;
+    let near: { name: string; d: number } | null = null;
+    for (const { name, rings } of countries) {
+      const d = distance(rings, lon, lat);
+      if (d < (near?.d ?? (isLand ? NEAR_LAND : NEAR_SEA))) near = { name, d };
+    }
+    if (isLand) return near?.name ?? null;
+    const coast = inside?.name ?? near?.name;
+    return coast ? `Sea off ${coast}` : null;
+  };
+};
+
+// -----------------------------------------------------------------------------------------------
+
+export const loadCountries = async (
   elev: Sampler | null = null,
   base = import.meta.env.BASE_URL,
-): Promise<Countries> {
+): Promise<Countries> => {
   const res = await dataFetch(`${base}geo/countries-110m.json`);
   if (!res.ok) throw new Error(`${res.status} loading country borders`);
   const topo = (await res.json()) as Topology<{ countries: GeometryCollection }>;
@@ -232,6 +326,8 @@ export async function loadCountries(
     geometry.setPositions(displaced);
   };
 
+  const HALO_OPACITY = 0.24;
+  const LINE_OPACITY = 0.44;
   const make = (color: number, linewidth: number, opacity: number, order: number) => {
     const material = new LineMaterial({
       color,
@@ -248,8 +344,8 @@ export async function loadCountries(
     return mesh;
   };
 
-  const halo = make(0x100822, HALO_WIDTH, 0.24, 1);
-  const line = make(0xffffff, LINE_WIDTH, 0.44, 2);
+  const halo = make(0x100822, HALO_WIDTH, HALO_OPACITY, 1);
+  const line = make(0xffffff, LINE_WIDTH, LINE_OPACITY, 2);
 
   const lines = new THREE.Group();
   lines.add(halo, line);
@@ -257,6 +353,11 @@ export async function loadCountries(
   return {
     lines,
     anchors,
+    nameAt: createNameAt(fc.features),
+    setOpacity: (k) => {
+      halo.material.opacity = HALO_OPACITY * k;
+      line.material.opacity = LINE_OPACITY * k;
+    },
     setExaggeration,
     setResolution: (width, height) => {
       (halo.material as LineMaterial).resolution.set(width, height);
@@ -268,4 +369,4 @@ export async function loadCountries(
       (line.material as LineMaterial).dispose();
     },
   };
-}
+};

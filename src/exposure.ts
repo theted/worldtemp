@@ -53,6 +53,8 @@ export interface Exposure {
    */
   reset(spec: FieldSpec): void;
   readonly window: TempWindow;
+  /** Whether the window has arrived where the last measurement put it. */
+  readonly settled: boolean;
 }
 
 /** 1344 rays. Cost is independent of zoom, so this is a flat per-frame budget. */
@@ -84,7 +86,10 @@ const TAU = 0.3;
  */
 const MAX_SLEW_PER_S = 26;
 
-export function createExposure(field: Field): Exposure {
+/** Close enough to the target to stop easing: a tenth of what a legend tick can show. */
+const ARRIVED = 0.05;
+
+export const createExposure = (field: Field): Exposure => {
   // Temperature is already 8-bit quantised, so 256 bins are exact rather than an approximation —
   // the histogram costs nothing and gives percentiles for free.
   const hist = new Uint16Array(256);
@@ -95,12 +100,13 @@ export function createExposure(field: Field): Exposure {
 
   const window: TempWindow = { lo: 0, hi: 1 };
   const target: TempWindow = { lo: 0, hi: 1 };
-  let settled = false;
+  /** False until the first measurement, which the window jumps to instead of easing. */
+  let measured = false;
 
   const reset = (spec: FieldSpec) => {
     window.lo = target.lo = spec.min;
     window.hi = target.hi = spec.max;
-    settled = false;
+    measured = false;
   };
 
   const update = (
@@ -193,18 +199,26 @@ export function createExposure(field: Field): Exposure {
 
     // Frame-rate independent easing, then a speed limit. Snap on the very first measurement so the
     // opening view is correct immediately instead of sliding into place.
-    const k = settled ? 1 - Math.exp(-dt / TAU) : 1;
-    const cap = settled ? MAX_SLEW_PER_S * dt : Infinity;
+    const k = measured ? 1 - Math.exp(-dt / TAU) : 1;
+    const cap = measured ? MAX_SLEW_PER_S * dt : Infinity;
     const step = (from: number, to: number) => {
+      if (Math.abs(to - from) < ARRIVED) return to;
       const d = (to - from) * k;
       return from + (d > cap ? cap : d < -cap ? -cap : d);
     };
     window.lo = step(window.lo, target.lo);
     window.hi = step(window.hi, target.hi);
-    settled = true;
+    measured = true;
 
     return window;
   };
 
-  return { update, reset, window };
-}
+  return {
+    update,
+    reset,
+    window,
+    get settled() {
+      return measured && window.lo === target.lo && window.hi === target.hi;
+    },
+  };
+};

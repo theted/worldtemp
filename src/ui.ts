@@ -1,6 +1,10 @@
 import type { Field } from './field';
+import type { NameAt } from './countries';
 import { seaToneCss, RELIEF_3D_ENABLED, type Globe, type SeaTone } from './globe';
-import { monthToDayOfYear, monthToDateLabel, dateToMonth, today } from './calendar';
+import { monthToDayOfYear, monthToDateLabel, dateToMonth } from './calendar';
+import { formatCelsius } from './fields';
+import { createPinned } from './pinned';
+import type { Place, Shared } from './place';
 import { rampCss, blendedCss, zeroPosition, PALETTES, paletteById } from './ramp';
 import { formatLonLat } from './geo';
 import { starCount } from './stars';
@@ -57,50 +61,59 @@ const REVEAL_MARGIN = 56;
 export interface UiHandle {
   /** Current playback multiplier. */
   readonly speed: number;
+  /** True while the year is playing, when the date is nobody's choice yet. */
+  readonly playing: boolean;
+  /** What the pinned place is called, or an empty string. */
+  readonly placeName: string;
+  /** Hands over the borders' names once they are in. */
+  setNames(nameAt: NameAt): void;
+  /** Shows what a link asks for. */
+  open(shared: Shared): void;
 }
 
 export interface UiInitial {
-  month?: number | undefined;
   speed?: number | undefined;
+  /** Puts the current view in the address bar and on the clipboard; false if the latter failed. */
+  copyLink(): Promise<boolean>;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
+const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className = '',
   html = '',
-): HTMLElementTagNameMap[K] {
+): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
   node.className = className;
   if (html) node.innerHTML = html;
   return node;
-}
+};
 
 /** A button whose only state is `aria-pressed`; everything visual follows from that. */
-function toggle(className: string, label: string, title?: string): HTMLButtonElement {
+const toggle = (className: string, label: string, title?: string): HTMLButtonElement => {
   const b = el('button', className, label);
   b.type = 'button';
   b.setAttribute('aria-pressed', 'false');
   if (title) b.title = title;
   return b;
-}
+};
 
 const icon = (paths: string) => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
   stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 
-function iconButton(label: string, paths: string) {
+const iconButton = (label: string, paths: string) => {
   const button = el('button', 'icon-btn', icon(paths));
   button.type = 'button';
   button.title = label;
   button.setAttribute('aria-label', label);
   return button;
-}
+};
 
-export function mountUi(
+export const mountUi = (
   root: HTMLElement,
   globe: Globe,
   field: Field,
-  initial: UiInitial = {},
-): UiHandle {
+  initial: UiInitial,
+): UiHandle => {
   const { meta } = field;
   const months = meta.months;
 
@@ -120,6 +133,8 @@ export function mountUi(
   // hover readout
   // ------------------------------------------------------------------------------------------
   const tip = el('div', 'panel pointer-events-none absolute z-20 hidden rounded-2xl px-4 py-3');
+  // It follows the cursor, which a screen reader does not have; the live region speaks instead.
+  tip.setAttribute('aria-hidden', 'true');
   const tipTemp = el('div', 'flex items-baseline gap-2');
   const tipSwatch = el(
     'span',
@@ -417,43 +432,91 @@ export function mountUi(
   const dateSub = el('div', 'label');
   dateOut.append(dateBig, dateSub);
 
+  // --- the pinned place -------------------------------------------------------------------------
+  const along = (month: number) =>
+    ((((month * STEPS_PER_MONTH - start) % yearSteps) + yearSteps) % yearSteps) / (yearSteps - 1);
+  const monthAt = (x: number) => (start + x * (yearSteps - 1)) / STEPS_PER_MONTH;
+  const pinned = createPinned(
+    globe,
+    field,
+    { months, labels: meta.monthLabels, along, monthAt, ends: [monthAt(0), monthAt(1)] },
+    {
+      seek: (month) => seek(Math.round(month * STEPS_PER_MONTH) / STEPS_PER_MONTH),
+      close: () => setPlace(null),
+      link: initial.copyLink,
+      alike: (on) => setAlike(on),
+    },
+    iconButton,
+  );
+
   transport.append(playback, dateOut, scrubWrap);
   root.append(legend, transport);
+
+  /** Where the pinned place stands on the legend. */
+  const here = el('div', 'here');
+  barWrap.appendChild(here);
+
+  // Everything that changes without the focus moving to it, said once it has stopped changing.
+  const live = el('p', 'sr-only');
+  live.setAttribute('role', 'status');
+  root.appendChild(live);
+  let sayTimer: number;
+  const say = (text: () => string, delay = 500) => {
+    clearTimeout(sayTimer);
+    sayTimer = window.setTimeout(() => (live.textContent = text()), delay);
+  };
 
   // ------------------------------------------------------------------------------------------
   // behaviour
   // ------------------------------------------------------------------------------------------
   let playing = false;
   let speed = 1;
-  let last = performance.now();
+  let nameAt: NameAt | null = null;
+
+  /** A temperature or a day length at a point, as the globe is showing it now. */
+  const readingAt = ({ lon, lat }: Place) => {
+    if (globe.spec.id === 'daylight') {
+      return globe.spec.headline(sunTimes(lat, monthToDayOfYear(globe.month, months)).daylight);
+    }
+    return field.ready(globe.month)
+      ? globe.spec.headline(field.sampleAt(lon, lat, globe.month).celsius)
+      : 'still loading';
+  };
 
   const setMonth = (m: number) => {
     const wrapped = ((m % months) + months) % months;
     globe.month = wrapped;
+    field.want(wrapped);
     const step = (Math.round(wrapped * STEPS_PER_MONTH) - start) % yearSteps;
     scrub.value = String(step + start);
     scrub.style.setProperty('--progress', `${(step / (yearSteps - 1)) * 100}%`);
     const date = monthToDateLabel(wrapped, months, meta.monthLabels);
     if (dateBig.textContent !== date) {
       dateBig.textContent = date;
-      scrub.setAttribute('aria-valuetext', date);
       for (const mark of marks) {
         mark.setAttribute('aria-current', date.endsWith(` ${mark.textContent}`) ? 'date' : 'false');
       }
     }
+    if (!playing) scrub.setAttribute('aria-valuetext', spokenDate());
   };
+
+  /** The date, and what it is like at the pinned place, if there is one. */
+  const spokenDate = () =>
+    globe.place ? `${dateBig.textContent}, ${readingAt(globe.place)} in ${pinned.name || 'the pinned place'}` : dateBig.textContent!;
 
   const setPlaying = (on: boolean) => {
     playing = on;
     play.innerHTML = on ? ICON_PAUSE : ICON_PLAY;
     play.setAttribute('aria-label', on ? 'pause' : 'play');
     play.title = on ? 'Pause (Space)' : 'Play (Space)';
-    last = performance.now();
+    globe.wake();
   };
 
   const seek = (month: number) => {
     setPlaying(false);
     setMonth(month);
+    // The slider reads out its own value; the arrows, the month names and the keys have none.
+    if (document.activeElement !== scrub) say(spokenDate);
   };
 
   /**
@@ -465,6 +528,7 @@ export function mountUi(
     // Always two decimals: the readout is an instrument, and a number that changes width as it
     // ticks is the one thing tabular figures exist to prevent.
     speedBig.textContent = `${speed.toFixed(2)}×`;
+    globe.wake();
     if (!fromSlider) speedInput.value = String(sliderFromSpeed(speed));
   };
 
@@ -489,6 +553,7 @@ export function mountUi(
     for (const b of fieldSeg.btns) b.el.setAttribute('aria-pressed', String(b.id === id));
     layoutSeg(fieldSeg.root);
     dateSub.textContent = day ? 'astronomy' : 'climatology';
+    scrub.setAttribute('aria-valuetext', spokenDate());
     legendField.textContent = day ? 'Hours' : '°C';
     mastheadSub.textContent = day ? 'Hours of daylight' : 'Average monthly temperature';
   };
@@ -501,15 +566,15 @@ export function mountUi(
     legendNote.textContent = on ? 'Relative' : 'Absolute';
   };
 
-  function setPalette(id: string) {
+  const setPalette = (id: string) => {
     globe.palette = id;
     for (const b of paletteBtns) b.el.setAttribute('aria-pressed', String(b.id === id));
-  }
+  };
 
-  function setLayer(key: 'labels' | 'borders' | 'relief' | 'height', on: boolean) {
+  const setLayer = (key: 'labels' | 'borders' | 'relief' | 'height', on: boolean) => {
     globe[key] = on;
     layerBtns.find((x) => x.key === key)?.el.setAttribute('aria-pressed', String(on));
-  }
+  };
 
   /** Picking a tone also mutes the sea, and colour-mapping it leaves the last tone remembered. */
   const setSea = (id: 'mapped' | SeaTone) => {
@@ -526,6 +591,56 @@ export function mountUi(
     starsBig.textContent = n === 0 ? 'none' : n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
     if (!fromSlider) starsInput.value = String(Math.round(amount * STAR_STEPS));
   };
+
+  const setAlike = (on: boolean) => {
+    globe.alike = on && globe.place !== null;
+    say(() => (globe.alike ? pinned.info.querySelector('.place__note')!.textContent! : 'The whole map is lit again.'));
+  };
+
+  /** How tall the timeline is without a place in it, which is what the globe was framed for. */
+  let bareHeight = 0;
+  /**
+   * Slides the globe up to make room for the taller timeline: well clear of it where there is sky to
+   * spare, as on a phone, and as far as the top of the window where the globe fills the screen.
+   */
+  const layoutStage = () => {
+    const focused = root.classList.contains('focused');
+    const { offsetHeight: tall } = transport;
+    if (!globe.place) bareHeight = tall;
+    root.style.setProperty('--timeline', `${tall}px`);
+    const grown = globe.place && !focused ? Math.max(tall - bareHeight, 0) : 0;
+    const sky = root.clientHeight / 2 - (Math.min(root.clientWidth, root.clientHeight) * 0.92) / 2;
+    globe.lift = Math.round(Math.min(grown * 0.75, Math.max(sky - header.offsetHeight - 24, Math.min(sky, grown / 2), 0)));
+  };
+
+  const setPlace = (place: Place | null, announce = true) => {
+    const had = globe.place !== null;
+    globe.place = place;
+    if (!place) globe.alike = false;
+    root.classList.toggle('pinned', place !== null);
+    if (place && !pinned.info.isConnected) transport.prepend(pinned.info, pinned.curve);
+    if (!place && had) {
+      // Taking the focused button away would drop the keyboard back at the top of the page.
+      if (pinned.info.contains(document.activeElement)) play.focus();
+      pinned.info.remove();
+      pinned.curve.remove();
+    }
+    pinned.update();
+    layoutStage();
+    scrub.setAttribute('aria-valuetext', spokenDate());
+    if (announce) say(() => (place ? pinned.describe() : 'Unpinned.'), 300);
+    // The timeline may just have grown over the very point that was picked.
+    const spot = place && globe.locate(place);
+    if (place && (!spot || spot.y - globe.lift > transport.offsetTop - 28)) globe.goTo(place);
+  };
+
+  globe.onPick(({ lon, lat }) => {
+    // A click that closes the settings is not also a click on the globe behind them.
+    if (settings.dataset.open === 'true') return;
+    // To a hundredth of a degree, about a kilometre: what a link carries, so both say the same.
+    const [x, y] = [lon, lat].map((n) => Math.round(n * 100) / 100) as [number, number];
+    setPlace({ lon: x, lat: y });
+  });
 
   let hideTimer: number;
   const scheduleHide = (delay = IDLE_MS) => {
@@ -555,6 +670,7 @@ export function mountUi(
     focus.setAttribute('aria-pressed', String(on));
     focus.innerHTML = icon(on ? collapse : expand);
     focus.title = on ? 'Show controls (Esc)' : 'Focus mode';
+    layoutStage();
   };
   focus.addEventListener('click', () => setFocusMode(!root.classList.contains('focused')));
   prev.addEventListener('click', () => seek(globe.month - 1));
@@ -593,6 +709,7 @@ export function mountUi(
     tickGap = ticks.offsetWidth > ticks.offsetHeight
       ? 30 / ticks.offsetWidth
       : 17 / ticks.offsetHeight;
+    layoutStage();
   };
   window.addEventListener('resize', layoutControls);
   document.fonts.ready.then(layoutControls);
@@ -603,7 +720,10 @@ export function mountUi(
     reveal();
     // Escape closes the settings and focus mode even when focus is in a slider.
     if (e.key === 'Escape') {
-      if (settings.dataset.open === 'true') btnGear.focus();
+      const open = settings.dataset.open === 'true';
+      if (open) btnGear.focus();
+      // One thing at a time, the one on top first.
+      if (!open && !root.classList.contains('focused')) setPlace(null);
       setSettingsOpen(false);
       setFocusMode(false);
       return;
@@ -630,6 +750,12 @@ export function mountUi(
       setLayer('height', !globe.height);
     } else if (e.key === 'd' || e.key === 'D') {
       setField(globe.field === 'daylight' ? 'temperature' : 'daylight');
+    } else if (e.key === 's' || e.key === 'S') {
+      if (globe.place) setAlike(!globe.alike);
+    } else if (e.key === '+' || e.key === '=') {
+      globe.zoom('in');
+    } else if (e.key === '-') {
+      globe.zoom('out');
     } else if (e.key === '[') {
       nudgeSpeed(-5);
     } else if (e.key === ']') {
@@ -727,13 +853,27 @@ export function mountUi(
     }
   };
 
-  const frame = (now: number) => {
-    requestAnimationFrame(frame);
-    const dt = Math.min((now - last) / 1000, 0.25);
-    last = now;
-    if (playing) setMonth(globe.month + (dt * months * speed) / YEAR_SECONDS);
+  /** What the centre of the globe last read, for the keyboard, so it is only said when it changes. */
+  let spoken = '';
+
+  globe.onFrame((dt) => {
+    if (playing) {
+      const next = globe.month + (dt * months * speed) / YEAR_SECONDS;
+      // Like a video that has caught up with its download: hold the frame, and go on when there is
+      // more. The month's arrival wakes the globe, which brings us back here.
+      if (globe.field === 'daylight' || field.ready(next)) setMonth(next);
+      else field.want(next);
+    }
 
     paintLegend();
+    pinned.update();
+    if (globe.place) {
+      const { lo, hi } = globe.window;
+      const value = globe.spec.id === 'daylight'
+        ? sunTimes(globe.place.lat, monthToDayOfYear(globe.month, months)).daylight
+        : field.sampleAt(globe.place.lon, globe.place.lat, globe.month).celsius;
+      here.style.setProperty('--pos', `${Math.min(Math.max((value - lo) / (hi - lo), 0), 1) * 100}%`);
+    }
 
     const h = globe.hover;
     if (!h) {
@@ -744,12 +884,19 @@ export function mountUi(
     const sun = sunTimes(h.lat, monthToDayOfYear(globe.month, months));
     const spec = globe.spec;
     const daylightMode = spec.id === 'daylight';
+    const ready = field.ready(globe.month);
     tip.classList.remove('hidden');
+
+    if (document.activeElement?.matches('canvas')) {
+      const words = `${nameAt?.(h.lon, h.lat, isLand) ?? (isLand ? 'Land' : 'Open sea')}, ${formatLonLat(h.lon, h.lat)}, ${readingAt(h)}`;
+      if (words !== spoken) say(() => words);
+      spoken = words;
+    }
 
     // The headline is whichever quantity is being drawn; the other one keeps its place below, so
     // the readout answers both questions however the globe is coloured.
     const value = daylightMode ? sun.daylight : celsius;
-    tipValue.textContent = spec.headline(value);
+    tipValue.textContent = ready || daylightMode ? spec.headline(value) : 'Loading';
     tipKind.textContent = spec.kind(isLand);
     tipCoords.textContent = formatLonLat(h.lon, h.lat);
 
@@ -783,7 +930,7 @@ export function mountUi(
     // In daylight mode the duration has been promoted to the headline, so this line stops repeating
     // it and carries the temperature instead — the field the globe is no longer drawing.
     tipDaylight.textContent = daylightMode
-      ? `${celsius.toFixed(1)} °C · ${isLand ? 'land' : 'ocean'}`
+      ? `${ready ? formatCelsius(celsius) : '…'} °C · ${isLand ? 'land' : 'ocean'}`
       : `${formatDuration(sun.daylight)} · local solar`;
 
     // Keep the card inside the viewport, flipping side and lifting it clear of the pointer.
@@ -794,7 +941,7 @@ export function mountUi(
     const top = Math.min(Math.max(hy - hgt / 2, 8), innerHeight - hgt - 8);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
-  };
+  });
 
   setPlaying(false);
   setSpeed(initial.speed ?? 1);
@@ -804,12 +951,43 @@ export function mountUi(
   for (const d of layerDefs) setLayer(d.key, globe[d.key]);
   setSea(globe.ocean ? 'mapped' : globe.seaTone);
   setStars(globe.starAmount);
-  setMonth(initial.month ?? dateToMonth(today(), months));
-  requestAnimationFrame(frame);
+  setMonth(globe.month);
+  // Measured bare first, so the globe knows what it was framed for before a place is put back.
+  const saved = globe.place;
+  globe.place = null;
+  layoutStage();
+  if (saved) {
+    const alike = globe.alike;
+    setPlace(saved, false);
+    globe.alike = alike;
+  }
+  new ResizeObserver(layoutStage).observe(transport);
+
+  // Month names stay dim until their month is in, which is all the progress bar this needs.
+  for (const mark of marks) mark.dataset.waiting = 'true';
+  field.onMonth((m) => delete marks[m]!.dataset.waiting);
 
   return {
     get speed() {
       return speed;
     },
+    get playing() {
+      return playing;
+    },
+    get placeName() {
+      return globe.place ? pinned.name : '';
+    },
+    setNames: (fn) => {
+      nameAt = fn;
+      pinned.setNames(fn);
+    },
+    open: ({ place, month, field: id, alike, view }) => {
+      setPlaying(false);
+      if (month !== undefined) setMonth(month);
+      if (id) setField(id);
+      setPlace(place);
+      setAlike(alike ?? false);
+      globe.goTo(view ?? place);
+    },
   };
-}
+};
