@@ -3,7 +3,7 @@
 An interactive 3D globe of average monthly temperature. Scrub through the year and watch the
 seasons move across the planet.
 
-![The globe in mid-January, turned to Asia: Siberia deep purple at 35 below, the tropics pale yellow, a hover readout of 24.9 °C over southern India, and the colour legend and year scrubber along the bottom](docs/screenshot.webp)
+![The globe in mid-January, turned to Asia: Siberia deep purple, the tropics pale yellow. A pin on Tokyo, and in the timeline below its year as a curve over the month slider, from 5.3 °C in January to 28.0 °C in August, with a band for the shortest and the longest day](docs/screenshot.webp)
 
 Click or tap a place to pin it. The timeline grows a curve of that place's year on the scrubber's
 own axis, and **Same temperature** lights up everywhere on Earth that is like it on that date.
