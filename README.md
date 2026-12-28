@@ -407,7 +407,9 @@ the sunrise under the cursor is always the sunrise for the date printed beside t
   to absolute (`r`) whenever you need two views to mean the same thing.
 - **Sunrise and sunset are given in local solar time**, so they will not match a local clock:
   subtract the longitude's offset from your timezone, and an hour more under summer time. Day length
-  is the timezone-free figure, and is exact to the minute for the date shown.
+  is the timezone-free figure. The page shows a date and no year, so it stands for the middle of a
+  leap-year cycle: in any one year the day is within half a day of that, or two minutes of light at
+  Stockholm's latitude.
 - **The land layer moved by +0.61 °C on average** when it went from 1970–2000 to 1991–2020, with a
   clear Arctic-amplification gradient: +0.94 °C over land at 60–80° N against +0.32 °C in the
   southern tropics. 85% of land pixels changed by under 1 °C. The 294 pixel-months that moved more

@@ -8,9 +8,10 @@
  * timezone database has to be shipped, and — pleasingly — no longitude is needed at all: the
  * geometry below depends only on latitude and the sun's declination.
  *
- * The declination and equation-of-time fits are Spencer's (1971) Fourier series, the same pair the
- * NOAA solar calculator uses. They are good to roughly 0.2° and half a minute respectively, which
- * is far inside the honesty budget of a readout built on *monthly mean* temperatures.
+ * The sun's position is Meeus's low-accuracy method (Astronomical Algorithms, chapters 25 and 28),
+ * good to a hundredth of a degree. It replaced Spencer's Fourier fit of 1971, which is what most sun
+ * calculators use: the calendar has slipped against that fit since, by enough to put both solstices
+ * a day late and to be over an hour out near the polar circles.
  */
 
 const DEG = Math.PI / 180;
@@ -48,13 +49,13 @@ export interface SunTimes {
  * The denominator is floored rather than left to divide by zero at the poles, where cos(phi)
  * vanishes: the numerator's sign then carries the answer to the correct extreme on its own.
  */
-function cosHourAngle(latDeg: number, declination: number): number {
+const cosHourAngle = (latDeg: number, declination: number): number => {
   const phi = latDeg * DEG;
   return (
     (Math.cos(SUNRISE_ZENITH) - Math.sin(phi) * Math.sin(declination)) /
     Math.max(Math.cos(phi) * Math.cos(declination), 1e-6)
   );
-}
+};
 
 /**
  * Hours between sunrise and sunset — the branchless twin of `sunTimes().daylight`.
@@ -63,49 +64,61 @@ function cosHourAngle(latDeg: number, declination: number): number {
  * hemisphere, and the declination is constant across all of them. The globe's fragment shader
  * computes this identically; see FRAGMENT in globe.ts, which interpolates the same zenith constant.
  */
-export function dayLength(latDeg: number, declination: number): number {
+export const dayLength = (latDeg: number, declination: number): number => {
   const c = Math.min(Math.max(cosHourAngle(latDeg, declination), -1), 1);
   return (24 / Math.PI) * Math.acos(c);
-}
+};
 
 /** The sun's declination in radians for a day of the year — the shader's `uDecl`. */
-export function solarDeclination(dayOfYear: number): number {
-  return solarGeometry(dayOfYear).declination;
-}
+export const solarDeclination = (dayOfYear: number): number => solarGeometry(dayOfYear).declination;
 
 /**
- * The sun's declination and the equation of time for a day, evaluated at local noon.
+ * Days from the epoch J2000 to noon on 0 January 2026.
+ *
+ * The page shows a date and no year, so it needs a year to stand for all of them. The sun returns to
+ * a point 5 h 49 min later on the calendar each year until a leap day puts it back, and 2026 sits
+ * in the middle of that cycle: any other year is within half a day of it.
+ */
+const YEAR_START = (Date.UTC(2026, 0, 0, 12) - Date.UTC(2000, 0, 1, 12)) / 86400000;
+
+/**
+ * The sun's declination and the equation of time for a day, evaluated at noon.
  *
  * Both are functions of one angle: how far round its orbit the Earth is. Declination is why there
  * are seasons at all — it is the latitude the sun stands overhead, swinging ±23.44° across the
  * year. The equation of time is the gap between the sundial and a uniform clock, produced by the
  * orbit's eccentricity and the tilt together; it is what makes the analemma a figure of eight.
  */
-function solarGeometry(dayOfYear: number) {
-  // NOAA's fractional year, in radians, at the middle of the day (its (hour − 12)/24 term is zero).
-  const g = ((2 * Math.PI) / 365) * (dayOfYear - 1);
-  const [c1, s1] = [Math.cos(g), Math.sin(g)];
-  const [c2, s2] = [Math.cos(2 * g), Math.sin(2 * g)];
-  const [c3, s3] = [Math.cos(3 * g), Math.sin(3 * g)];
+const solarGeometry = (dayOfYear: number) => {
+  const T = (YEAR_START + dayOfYear) / 36525;
+  /** Mean longitude, mean anomaly, and the orbit's eccentricity. */
+  const L = (280.46646 + 36000.76983 * T) * DEG;
+  const M = (357.52911 + 35999.05029 * T) * DEG;
+  const e = 0.016708634 - 0.000042037 * T;
+  /** From where the sun would be on a circular orbit to where it is on the real one. */
+  const centre =
+    (1.914602 - 0.004817 * T) * Math.sin(M) + 0.019993 * Math.sin(2 * M) + 0.000289 * Math.sin(3 * M);
+  const node = (125.04 - 1934.136 * T) * DEG;
+  const longitude = L + (centre - 0.00569 - 0.00478 * Math.sin(node)) * DEG;
+  const tilt = (23.439291 - 0.0130042 * T + 0.00256 * Math.cos(node)) * DEG;
 
-  const declination =
-    0.006918 -
-    0.399912 * c1 +
-    0.070257 * s1 -
-    0.006758 * c2 +
-    0.000907 * s2 -
-    0.002697 * c3 +
-    0.00148 * s3;
+  const y = Math.tan(tilt / 2) ** 2;
+  const hourAngle =
+    y * Math.sin(2 * L) -
+    2 * e * Math.sin(M) +
+    4 * e * y * Math.sin(M) * Math.cos(2 * L) -
+    0.5 * y * y * Math.sin(4 * L) -
+    1.25 * e * e * Math.sin(2 * M);
 
-  // 229.18 converts radians of hour angle to minutes of time (1440 min / 2π).
-  const equationOfTime =
-    229.18 * (0.000075 + 0.001868 * c1 - 0.032077 * s1 - 0.014615 * c2 - 0.040849 * s2);
-
-  return { declination, equationOfTime };
-}
+  return {
+    declination: Math.asin(Math.sin(tilt) * Math.sin(longitude)),
+    /** In minutes of time, four to the degree. */
+    equationOfTime: (hourAngle / DEG) * 4,
+  };
+};
 
 /** Sunrise, sunset and day length at a latitude on a given day of the year (1–365). */
-export function sunTimes(lat: number, dayOfYear: number): SunTimes {
+export const sunTimes = (lat: number, dayOfYear: number): SunTimes => {
   const { declination: dec, equationOfTime: eot } = solarGeometry(dayOfYear);
 
   // Solar noon drifts around 12:00 by the equation of time: when the sundial runs ahead of the
@@ -130,22 +143,22 @@ export function sunTimes(lat: number, dayOfYear: number): SunTimes {
     daylight: halfDay * 2,
     kind: 'normal',
   };
-}
+};
 
 /** Folds an hour-of-day back into [0, 24) — near the polar circles a time can fall off either end. */
-function wrapDay(hours: number): number {
+const wrapDay = (hours: number): number => {
   return ((hours % 24) + 24) % 24;
-}
+};
 
 /** An hour-of-day as 24-hour clock time: 5.7 → "05:42". */
-export function formatClock(hours: number): string {
+export const formatClock = (hours: number): string => {
   let m = Math.round(wrapDay(hours) * 60);
   if (m === 1440) m = 0; // rounding up from 23:59:40 must land on midnight, not 24:00
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-}
+};
 
 /** A span of hours as "14h 16m", the way a day length reads. */
-export function formatDuration(hours: number): string {
+export const formatDuration = (hours: number): string => {
   const m = Math.round(hours * 60);
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
-}
+};
