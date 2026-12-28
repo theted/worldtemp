@@ -672,6 +672,7 @@ export const mountUi = (
     focus.setAttribute('aria-pressed', String(on));
     focus.innerHTML = icon(on ? collapse : expand);
     focus.title = on ? 'Show controls (Esc)' : 'Focus mode';
+    globe.readPin = on;
     layoutStage();
   };
   focus.addEventListener('click', () => setFocusMode(!root.classList.contains('focused')));

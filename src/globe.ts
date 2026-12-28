@@ -450,6 +450,8 @@ export interface Globe {
   alike: boolean;
   /** How far up the globe sits from the middle, in pixels, to clear what is at the bottom. */
   lift: number;
+  /** Read the pinned place out beside its pin, for when the timeline is not there to do it. */
+  readPin: boolean;
   /** Camera position, for persistence. */
   readonly cameraPosition: THREE.Vector3;
   /** The same as a place and a zoom, which mean the same thing on another screen. */
@@ -934,6 +936,7 @@ export const createGlobe = (
     place: options.place ?? null,
     alike: options.alike ?? false,
     lift: 0,
+    readPin: false,
     get cameraPosition() {
       return camera.position;
     },
@@ -1224,6 +1227,10 @@ export const createGlobe = (
       hover = centre();
       hoverClient.x = viewW / 2;
       hoverClient.y = viewH / 2 - lift;
+    } else if (api.readPin && spot) {
+      hover = api.place;
+      hoverClient.x = spot.x;
+      hoverClient.y = spot.y;
     } else hover = null;
     reticle.dataset.on = String(aiming === 'centre');
     if (aiming === 'centre') reticle.style.transform = `translate(${hoverClient.x}px, ${hoverClient.y}px)`;
