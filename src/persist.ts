@@ -7,6 +7,7 @@
  */
 
 import type { SeaTone } from './globe';
+import { today } from './calendar';
 
 const KEY = 'worldtemp.state.v1';
 
@@ -80,7 +81,5 @@ export function clearState(): void {
   }
 }
 
-/** Today, as `YYYY-MM-DD`. */
-export function todayStamp(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+/** Today where the visitor is, as `YYYY-MM-DD`. */
+export const todayStamp = (): string => today().toISOString().slice(0, 10);

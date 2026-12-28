@@ -1,12 +1,10 @@
 import type { Field } from './field';
 import { seaToneCss, RELIEF_3D_ENABLED, type Globe, type SeaTone } from './globe';
-import { monthToDayOfYear, monthToDateLabel, dateToMonth } from './calendar';
+import { monthToDayOfYear, monthToDateLabel, dateToMonth, today } from './calendar';
 import { rampCss, blendedCss, zeroPosition, PALETTES, paletteById } from './ramp';
 import { formatLonLat } from './geo';
 import { starCount } from './stars';
 import { sunTimes, formatClock, formatDuration } from './sun';
-
-export { dateToMonth };
 
 /**
  * Chrome around the globe: title, legend, transport, settings popover, and the hover readout.
@@ -806,7 +804,7 @@ export function mountUi(
   for (const d of layerDefs) setLayer(d.key, globe[d.key]);
   setSea(globe.ocean ? 'mapped' : globe.seaTone);
   setStars(globe.starAmount);
-  setMonth(initial.month ?? dateToMonth(new Date(), months));
+  setMonth(initial.month ?? dateToMonth(today(), months));
   requestAnimationFrame(frame);
 
   return {
