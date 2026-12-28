@@ -1222,16 +1222,19 @@ export const createGlobe = (
     pin.dataset.on = String(spot !== null && api.place !== null);
     if (spot) pin.style.transform = `translate(${spot.x.toFixed(1)}px, ${spot.y.toFixed(1)}px)`;
 
+    hover = null;
     if (aiming === 'cursor') hover = pointAt(pointer);
     else if (aiming === 'centre') {
       hover = centre();
       hoverClient.x = viewW / 2;
       hoverClient.y = viewH / 2 - lift;
-    } else if (api.readPin && spot) {
+    }
+    // Also with the mouse out over the sky, where it is not reading anything itself.
+    if (!hover && api.readPin && spot) {
       hover = api.place;
       hoverClient.x = spot.x;
       hoverClient.y = spot.y;
-    } else hover = null;
+    }
     reticle.dataset.on = String(aiming === 'centre');
     if (aiming === 'centre') reticle.style.transform = `translate(${hoverClient.x}px, ${hoverClient.y}px)`;
 
