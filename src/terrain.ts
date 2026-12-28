@@ -24,13 +24,11 @@ export const loadTerrain = async (
   decode: Decode,
   base = import.meta.env.BASE_URL,
 ): Promise<Terrain> => {
-  // Two single-channel files rather than one interleaved image. PNG predicts each byte from its
-  // neighbour along the row, and a hillshade's fine texture is the hardest thing here to predict;
-  // interleaving it with a mask and two constant channels put three unrelated bytes between every
-  // pair the filter could have used and cost six times the size.
+  // Two single-channel files rather than one interleaved image, which compresses far worse; see
+  // scripts/build-data.ts.
   const packed = await decode(width, height, [
-    { url: `${base}data/relief.png`, channels: [0] },
-    { url: `${base}data/landmask.png`, channels: [0] },
+    { url: `${base}data/relief.webp`, channels: [0] },
+    { url: `${base}data/landmask.webp`, channels: [0] },
   ]);
 
   const texture = new THREE.DataTexture(packed, width, height, THREE.RGFormat);

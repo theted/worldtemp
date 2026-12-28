@@ -12,9 +12,9 @@ Everything is served from disk. Once the page has loaded there are no network re
 
 ```bash
 npm install
-npm run data     # one-off: downloads sources and bakes 12 PNGs (~3.2 GB down, a few minutes)
+npm run data     # one-off: downloads sources and bakes 12 images (~3.2 GB down, a few minutes)
 npm run dev
-npm test         # the sun, the calendar, links, place names, and readings against the raw PNGs
+npm test         # the sun, the calendar, links, place names, and readings against the raw rasters
 ```
 
 `npm run data` only needs running once — its output is committed, so a fresh clone can go straight
@@ -88,18 +88,15 @@ field toward the September one, and the readout says so.
 | Relief | [Natural Earth shaded relief](https://www.naturalearthdata.com/downloads/10m-shaded-relief/10m-shaded-relief-basic/) 1:10m, from SRTM Plus | 5400 × 2700 | — | hillshade |
 | Coastline | [Natural Earth land](https://github.com/topojson/world-atlas) 1:10m, rasterised here | 5400 × 2700 | — | land coverage |
 
-The two terrain rasters are written as separate single-channel PNGs rather than one interleaved
-image, which is worth about 40% of the size. PNG predicts each byte from its
-neighbour along the row, and a hillshade's fine texture is the hardest thing here to predict, so
-putting three unrelated bytes between every pair the filter could have used costs real space.
+All rasters are lossless WebP (`scripts/raster.ts`): the page gets exactly the bytes the build wrote,
+and the files are a third smaller than the same images as PNG. The terrain ones are written as
+separate single-channel files rather than one interleaved image, because each byte is predicted from
+its neighbours, and a hillshade's fine texture is the hardest thing here to predict.
 
-Writing them costs one non-obvious line. pngjs always allocates four bytes per pixel whatever colour
-type its constructor is handed, so a buffer filled one byte per pixel is read four at a time unless
-the *write* options say `inputColorType: 0`. Getting that wrong produces a file of the right
-dimensions, the right colour type and a thoroughly plausible size, containing almost entirely 255 —
-which reads as "all land", so the coastline vanishes, the hillshade flattens and the ocean toggle
-stops doing anything, in silence. The build now reads both rasters back and checks that the Atlantic
-and Pacific are water, the Sahara is land and open ocean is flat, because file size is not content.
+A packing mistake can still produce a file of the right size with the wrong thing in it, and then the
+coastline vanishes, the hillshade flattens and the ocean toggle stops doing anything, in silence. The
+build therefore reads the rasters back and checks that the Atlantic and Pacific are water, the Sahara
+is land and open ocean is flat, because file size is not content.
 
 | Borders | Natural Earth 110 m via [world-atlas](https://github.com/topojson/world-atlas) | — | — | public domain |
 
@@ -170,7 +167,7 @@ line up with the sphere's own UVs. There is no reprojection, no polygon rasteris
 GeoJSON-to-region joining anywhere in this project. The convention is written down once in
 [`src/geo.ts`](src/geo.ts) and shared by the shader, the borders, and the hover readout.
 
-**Months are continuous.** `scripts/build-data.ts` bakes one PNG per month into a 12-layer
+**Months are continuous.** `scripts/build-data.ts` bakes one image per month into a 12-layer
 `DataArrayTexture`; the shader samples the two bracketing layers and mixes them, wrapping December
 into January. That single `mix` is what makes the slider glide rather than step.
 
@@ -478,13 +475,13 @@ the sunrise under the cursor is always the sunrise for the date printed beside t
   4-arcmin and the temperature mask is still 10-arcmin, so within roughly 9 km of a coast the
   readout can say `ocean · sea surface` over a pixel drawn as land. Halving `REL_W`/`REL_H` in
   `scripts/build-data.ts` trades detail back for consistency; raising them costs VRAM.
-- **Reloads are free after the first.** The ~10 MB of rasters go into Cache Storage under a name
+- **Reloads are free after the first.** The ~6.7 MB of rasters go into Cache Storage under a name
   taken from a digest of every file the build wrote, which `npm run data` stamps into `meta.json`.
   Rebuilding the data therefore invalidates the cache by construction rather than by convention, and
   a stale raster cannot be served alongside a fresh manifest because the two are the same fact.
   `meta.json` is never cached, since it carries the key.
 - The globe needs WebGL 2 (`sampler2DArray`). The temperature field is ~56 MB of VRAM and the terrain
-  raster another ~29 MB, both fixed regardless of zoom. On disk the terrain is 2.9 MB, most of it
+  raster another ~29 MB, both fixed regardless of zoom. On disk the terrain is 2.6 MB, most of it
   the hillshade. The grid is one constant pair in `scripts/build-data.ts`: doubling `REL_W`/`REL_H`
   gives 2 arcmin for about four times the download and the VRAM.
 
@@ -493,8 +490,9 @@ the sunrise under the cursor is always the sunrise for the date printed beside t
 ```
 src/main.ts             the start order, what is remembered, and what happens when it fails
 scripts/build-data.ts   fetch → average → composite → encode; asserts the land mask, then georeferencing
+scripts/raster.ts       how the rasters are stored: lossless WebP, written and read back in one place
 src/field.ts            the twelve months, nearest first, feeding both the GPU texture and the readings
-src/decode.ts           hands PNGs to a worker and gets bytes back; decode.worker.ts is the worker
+src/decode.ts           hands images to a worker and gets bytes back; decode.worker.ts is the worker
 src/terrain.ts          the hillshade and coastline raster — scenery, never sampled on the CPU
 src/geo.ts              the sphere/raster convention, in one place
 src/calendar.ts         the month axis: scrubber position ↔ day of the year, in one place
@@ -531,7 +529,7 @@ fail loudly when it does.
 invalidates CloudFront if a distribution id is configured. CI never runs `npm run data` — that
 needs about 2 GB of raw WorldClim, NOAA and Natural Earth downloads which are gitignored. The
 *baked* rasters under `public/data` are committed instead, so refreshing the climatology means
-running `npm run data` locally and committing the PNGs it writes.
+running `npm run data` locally and committing the images it writes.
 
 The bundle is uploaded in three passes, because its two halves want opposite cache policies.
 
@@ -541,10 +539,10 @@ The bundle is uploaded in three passes, because its two halves want opposite cac
 | `index.html`, `data/*`, `geo/*` | `max-age=0, must-revalidate` |
 
 Vite fingerprints everything under `assets/`, so those URLs can never mean two different things and
-they get the maximum. The rasters are the interesting case: they are 10 MB and they never change
+they get the maximum. The rasters are the interesting case: they are 7 MB and they never change
 between builds, which sounds like the textbook argument for a long TTL, and it is wrong here. The
 app caches them itself in Cache Storage under a key derived from `meta.json`'s digest, so a reload
-already costs no download; an HTTP cache permitted to serve a stale PNG would let a *new* cache
+already costs no download; an HTTP cache permitted to serve a stale raster would let a *new* cache
 generation be filled with *old* pixels, which is the one failure that whole scheme exists to make
 impossible. Revalidation costs a 304. Staleness costs a globe that is quietly wrong.
 
@@ -567,7 +565,7 @@ Set these under **Settings → Secrets and variables → Actions**:
 ### AWS, once
 
 CloudFront is not optional if the site is to be served as `https://world.sundbergsolutions.se` — an
-S3 website endpoint speaks plain HTTP only, and a WebGL globe that fetches 10 MB of rasters over
+S3 website endpoint speaks plain HTTP only, and a WebGL globe that fetches 7 MB of rasters over
 plain HTTP loses Cache Storage as well, since it needs a secure context.
 
 ```bash
@@ -590,7 +588,7 @@ control** (letting it update the bucket policy for you), **Redirect HTTP to HTTP
 above.
 
 Compression is worth checking rather than assuming: it takes the JS bundle from 645 kB to about
-175 kB and the TopoJSON from 108 kB to about 39 kB. It does nothing for the PNGs, which are already
+175 kB and the TopoJSON from 108 kB to about 39 kB. It does nothing for the rasters, which are already
 compressed.
 
 Finally, an IAM user for the workflow with exactly this policy and nothing more:

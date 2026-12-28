@@ -1,7 +1,7 @@
 import { dataFetch, initDataCache } from './cache';
 
 /**
- * Turns the baked PNGs into plain bytes, off the main thread.
+ * Turns the baked images into plain bytes, off the main thread.
  *
  * The globe is on screen and turning while most of its data is still arriving, and reading twelve
  * 2160 × 1080 images back out of a canvas is 10 to 20 ms of blocking work apiece: exactly one

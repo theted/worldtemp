@@ -1,20 +1,20 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PNG } from 'pngjs';
+import { readRaster } from '../scripts/raster';
 import { loadField, type Field, type Meta } from '../src/field';
 import { formatShare, shareOfDaylight } from '../src/share';
 import { extremes } from '../src/place';
 import { dayLength, solarDeclination } from '../src/sun';
 
 /**
- * The committed rasters, read by pngjs and worked out the long way, against what the page says.
+ * The committed rasters, read by sharp and worked out the long way, against what the page says.
  */
 
 const meta = JSON.parse(readFileSync('public/data/meta.json', 'utf8')) as Meta;
 const { width: W, height: H } = meta;
-const months = Array.from({ length: 12 }, (_, m) =>
-  PNG.sync.read(readFileSync(`public/data/tavg_${String(m + 1).padStart(2, '0')}.png`)),
+const months = await Promise.all(
+  Array.from({ length: 12 }, (_, m) => readRaster(`public/data/tavg_${String(m + 1).padStart(2, '0')}.webp`)),
 );
 const celsius = (byte: number) => meta.tMin + (byte / 255) * (meta.tMax - meta.tMin);
 const texel = (m: number, x: number, y: number) => {
