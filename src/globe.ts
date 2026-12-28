@@ -655,7 +655,11 @@ export const createGlobe = (
   const pin = document.createElement('div');
   pin.className = 'pin';
   pin.setAttribute('aria-hidden', 'true');
-  container.appendChild(pin);
+  /** What the arrow keys aim with. */
+  const reticle = document.createElement('div');
+  reticle.className = 'reticle';
+  reticle.setAttribute('aria-hidden', 'true');
+  container.append(pin, reticle);
   const pinPoint = new THREE.Vector3();
 
   const exposure = createExposure(field);
@@ -766,7 +770,7 @@ export const createGlobe = (
     if (move) api.turn(...move);
     else if (e.key === 'Enter') pick(centre());
     else return;
-    aiming = 'centre';
+    aiming = move ? 'centre' : 'none';
     e.preventDefault();
     e.stopPropagation();
   };
@@ -997,6 +1001,7 @@ export const createGlobe = (
       for (const [type, fn] of listeners) canvas.removeEventListener(type, fn);
       for (const type of wakers) canvas.removeEventListener(type, onInput);
       pin.remove();
+      reticle.remove();
       controls.dispose();
       sphere.geometry.dispose();
       material.dispose();
@@ -1220,6 +1225,8 @@ export const createGlobe = (
       hoverClient.x = viewW / 2;
       hoverClient.y = viewH / 2 - lift;
     } else hover = null;
+    reticle.dataset.on = String(aiming === 'centre');
+    if (aiming === 'centre') reticle.style.transform = `translate(${hoverClient.x}px, ${hoverClient.y}px)`;
 
     // The halo is behind the canvas pixels, never blended into the data ramp.
     if (radius !== skyRadius) {

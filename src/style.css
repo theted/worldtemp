@@ -32,6 +32,11 @@
     outline-offset: 3px;
   }
 
+  /* It fills the window, so its ring has to be on the inside. */
+  canvas:focus-visible {
+    outline-offset: -3px;
+  }
+
   svg {
     width: 1.2rem;
     height: 1.2rem;
@@ -111,7 +116,11 @@
   color: white;
   text-shadow: 0 1px 2px #12061f, 0 0 4px #12061fe0, 0 0 9px #12061f99;
   transition: opacity 180ms;
-  will-change: transform, opacity;
+}
+
+/* Names lie on near-white light or near-black night here, so they carry their own edge. */
+.alike .country-label {
+  text-shadow: 0 0 2px #12061f, 0 0 3px #12061f, 0 0 4px #12061f, 0 1px 8px #12061f;
 }
 
 /* The pinned place: a ring that reads on every ramp, dark inside light inside dark. */
@@ -129,15 +138,28 @@
   opacity: 0;
 }
 
-.pin[data-on='true'] {
+/* Where the arrow keys are aiming: open in the middle, so it never covers what it reads. */
+.reticle {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1.5px #12061fcc, inset 0 0 0 1.5px #12061fcc;
+  pointer-events: none;
+  opacity: 0;
+}
+
+:is(.pin, .reticle)[data-on='true'] {
   opacity: 1;
 }
 
 .panel {
   border: 1px solid var(--color-edge);
-  background: linear-gradient(125deg, #1b1e2bef, #10121df5);
+  background: linear-gradient(125deg, #1a1d2a, #10121d);
   box-shadow: inset 0 1px #ffffff08, 0 8px 30px #0003;
-  backdrop-filter: blur(18px);
 }
 
 .label {
