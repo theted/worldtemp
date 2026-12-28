@@ -54,12 +54,18 @@ export interface FieldSpec {
 }
 
 /** Rounded, with an explicit sign — a legend tick has to read as a temperature, not a count. */
-function tempTick(v: number): string {
+const tempTick = (v: number): string => {
   const n = Math.round(v);
   return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`;
-}
+};
 
-export function fieldSpecs(field: Field, months: number): Record<FieldId, FieldSpec> {
+/** One decimal, with a real minus sign, and never a minus in front of a zero. */
+export const formatCelsius = (v: number): string => {
+  const n = Math.round(v * 10) / 10;
+  return `${n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)}`;
+};
+
+export const fieldSpecs = (field: Field, months: number): Record<FieldId, FieldSpec> => {
   const { tMin, tMax } = field.meta;
 
   return {
@@ -72,7 +78,7 @@ export function fieldSpecs(field: Field, months: number): Record<FieldId, FieldS
       pivotLabel: '0°',
       minSpan: 4,
       tick: (v) => tempTick(v),
-      headline: (v) => `${v.toFixed(1)} °C`,
+      headline: (v) => `${formatCelsius(v)} °C`,
       kind: (isLand) => (isLand ? 'land · 2 m air' : 'ocean · sea surface'),
       sampleByte: (lon, lat, month) => field.sampleByte(lon, lat, month),
     },
@@ -97,4 +103,4 @@ export function fieldSpecs(field: Field, months: number): Record<FieldId, FieldS
         (dayLength(lat, solarDeclination(monthToDayOfYear(month, months))) / 24) * 255,
     },
   };
-}
+};

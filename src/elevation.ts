@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { decodeGray } from './terrain';
+import type { Decode } from './decode';
 
 /**
  * Surface elevation, for bending the globe's geometry into something with mountains in it.
@@ -26,12 +26,13 @@ export interface Elevation {
   sampleAt(lon: number, lat: number): number;
 }
 
-export async function loadElevation(
+export const loadElevation = async (
   width: number,
   height: number,
+  decode: Decode,
   base = import.meta.env.BASE_URL,
-): Promise<Elevation> {
-  const gray = await decodeGray(`${base}data/elevation.png`, width, height);
+): Promise<Elevation> => {
+  const gray = await decode(width, height, [{ url: `${base}data/elevation.png`, channels: [0] }]);
 
   const texture = new THREE.DataTexture(gray, width, height, THREE.RedFormat);
   texture.minFilter = THREE.LinearFilter;
@@ -65,4 +66,4 @@ export async function loadElevation(
   };
 
   return { texture, sampleAt };
-}
+};

@@ -8,7 +8,7 @@ import {
   DEFAULT_PALETTE_ID,
   type Palette,
 } from './ramp';
-import { loadCountries, type Countries } from './countries';
+import type { Countries } from './countries';
 import { createLabels, type Labels } from './labels';
 import { createStars, STARS_DEFAULT_AMOUNT } from './stars';
 import type { Terrain } from './terrain';
@@ -16,8 +16,9 @@ import type { Elevation } from './elevation';
 import { createExposure, type TempWindow } from './exposure';
 import { fieldSpecs, type FieldId, type FieldSpec } from './fields';
 import { monthToDayOfYear } from './calendar';
-import { solarDeclination, SUNRISE_ZENITH_DEG } from './sun';
+import { dayLength, solarDeclination, SUNRISE_ZENITH_DEG } from './sun';
 import { lonLatToVec3, vec3ToLonLat } from './geo';
+import { ALIKE_CELSIUS, ALIKE_HOURS, type Place, type View } from './place';
 
 /**
  * The globe itself: an unlit, colour-mapped sphere, country outlines, names, and a starfield.
@@ -25,6 +26,10 @@ import { lonLatToVec3, vec3ToLonLat } from './geo';
  * Three things here are continuous rather than discrete, and all three matter to how it feels: the
  * month, the colour window, and the palette. Each is an eased parameter rather than a switch, so
  * scrubbing, zooming and changing palette all read as movement rather than as jump cuts.
+ *
+ * It draws only when something changed. Whatever can change the picture calls `wake`, frames then
+ * run until one comes out identical to the last, and the loop stops there: a globe nobody is
+ * touching costs nothing.
  */
 
 /**
@@ -145,6 +150,12 @@ const FRAGMENT = /* glsl */ `
   uniform float uDaylight;
   uniform float uDecl;
   uniform float uRim;
+  uniform float uReady;
+  uniform float uTerrainOn;
+  uniform float uAlike;
+  uniform float uAlikeAt;
+  uniform float uAlikeTol;
+  uniform float uAlikeLand;
 
   varying vec2 vUv;
   varying vec3 vNormalW;
@@ -202,6 +213,9 @@ const FRAGMENT = /* glsl */ `
     float t = mix(sa.r, sb.r, f);
     float land = mix(sa.g, sb.g, f);
 
+    // The value before the dither, for deciding what is alike: noise must not decide that.
+    float value = uDaylight > 0.5 ? dayLength(vUv.y * 180.0 - 90.0) / 24.0 : t;
+
     // Dither. Temperature is stored as one 8-bit channel, which is invisible across the full range
     // but becomes visible terracing once a narrow window is stretched over the whole ramp: the
     // field is smooth and slowly varying, so wide runs of neighbouring texels share a byte and
@@ -219,7 +233,7 @@ const FRAGMENT = /* glsl */ `
     // Switched rather than cross-faded. Every other parameter here eases because it is genuinely
     // continuous, but a temperature morphing into a duration would pass through values that are
     // neither, under a legend labelling them in one unit or the other.
-    t = mix(t, dayLength(vUv.y * 180.0 - 90.0) / 24.0, uDaylight);
+    if (uDaylight > 0.5) t = value;
 
     // Window the value. Absolute mode is simply uLo = 0, uHi = 1, so there is no branch and no
     // second code path to keep in sync.
@@ -232,6 +246,9 @@ const FRAGMENT = /* glsl */ `
       uRampBlend
     );
 
+    // A month still on its way is bare ground, not a colour: any colour would be a reading.
+    col = mix(vec3(0.085, 0.095, 0.165), col, uReady);
+
     // --- terrain ---------------------------------------------------------------------------
     // Coastline and hillshade both come from the terrain raster rather than from the temperature
     // field's own mask, which is five times coarser. What looked wrong at full zoom was never the
@@ -240,8 +257,10 @@ const FRAGMENT = /* glsl */ `
     //
     // The temperature field's own mask above still decides which *measurement* is reported, since
     // that genuinely is a 10-arcmin fact. This decides only what is drawn.
+    //
+    // Until that raster is in, the coarse mask stands in for it, so the first picture has coasts.
     vec2 terr = texture(uTerrain, uvT).rg;
-    float coastMask = terr.g;
+    float coastMask = mix(land, terr.g, uTerrainOn);
 
     // Signed about the hillshade's flat value, which Natural Earth also uses for the ocean it clips
     // away -- so this is zero over water and zero over level ground, and non-zero only where there
@@ -250,7 +269,7 @@ const FRAGMENT = /* glsl */ `
     // Normalised by the measured swing rather than by the headroom above flat. Level ground sits at
     // 206 of 255, so the lit side has a sixth of the room the shaded side has; dividing by the lit
     // side would send deep shadow past -2 and clip the surface under it to black.
-    float shade = clamp((terr.r - uReliefFlat) / uReliefScale, -1.0, 1.0);
+    float shade = clamp((terr.r - uReliefFlat) / uReliefScale, -1.0, 1.0) * uTerrainOn;
 
     // Muting the sea to a flat ground is not merely cosmetic: with the ocean hidden the auto-
     // exposure histogram drops ocean samples too, so the ramp is spent entirely on the land field.
@@ -276,6 +295,23 @@ const FRAGMENT = /* glsl */ `
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 edge = mix(col + vec3(0.20), col * 0.62, step(0.5, luma));
     col = mix(col, edge, coast * 0.85 * uRelief);
+
+    // Everywhere like the pinned place, lit; everywhere else, night. Alike places share one value and
+    // so, by construction, one ramp colour, which is why they can afford to give it up for a light:
+    // on the dark end of a ramp their own colour would vanish. The rest keeps its hue at a fraction
+    // of its brightness, so the map underneath stays readable.
+    //
+    // Like is compared with like: air over land with air over land, water with water. It is the
+    // field's own mask that decides, the one the readout goes by.
+    if (uAlike > 0.0) {
+      float soft = clamp(fwidth(value), 1e-4, uAlikeTol);
+      float near = 1.0 - smoothstep(uAlikeTol - soft * 0.5, uAlikeTol + soft * 0.5, abs(value - uAlikeAt));
+      float kind = uAlikeLand < 0.0 ? 1.0 : 1.0 - abs(step(0.5, land) - uAlikeLand);
+      float lit = near * kind;
+      vec3 night = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, 0.55) * vec3(0.24, 0.25, 0.32);
+      vec3 light = mix(col, vec3(1.0, 0.91, 0.80), 0.82) * (1.0 + shade * 0.35 * uRelief);
+      col = mix(col, mix(night, light, lit), uAlike);
+    }
 
     // Only a muted sea can be glass, and land never is.
     float glass = uGlass * (1.0 - uOcean);
@@ -324,6 +360,7 @@ const OPENING_LON = 15;
 const OPENING_LAT = 45;
 const OPENING_FILL = 0.92;
 const ZOOM_TAU = 0.15;
+const LIFT_TAU = 0.14;
 
 /**
  * The opening move: the globe eases in from further out, so the page arrives at Europe rather
@@ -356,6 +393,8 @@ const DIST_MIN = 1.25;
 const DIST_MAX = 6;
 const SPRING_K = 190;
 const SPRING_D = 12;
+/** Past critical, for somebody who asked for less motion: it comes back, and does not bounce. */
+const SPRING_D_CALM = 30;
 
 /**
  * The same band at the poles. OrbitControls stops dead a hair short of each pole, which made it the
@@ -363,6 +402,14 @@ const SPRING_D = 12;
  */
 const POLAR_SOFT = 0.12;
 const POLAR_HARD = 0.01;
+
+/** Seconds to turn to a place, and to make a step with the arrow keys. */
+const FLIGHT_SECONDS = 0.9;
+const STEP_SECONDS = 0.22;
+
+/** A press that moves less than this, for less than this, is a click on the globe and not a drag. */
+const TAP_SLOP_PX = 8;
+const TAP_MAX_MS = 500;
 
 export interface Globe {
   /** Continuous position in the year, 0 = mid-January, wrapping at 12. */
@@ -395,12 +442,36 @@ export interface Globe {
   readonly palettePair: { from: Palette; to: Palette };
   /** Latest cursor position on the globe, or null when the pointer is off it. */
   readonly hover: { lon: number; lat: number } | null;
-  /** Page position of that reading (cursor, or the last tap on a touch screen). */
+  /** Page position of that reading: the cursor, or the middle of the globe for the keyboard. */
   readonly hoverClient: { readonly x: number; readonly y: number };
+  /** The pinned place, marked on the surface wherever it turns. */
+  place: Place | null;
+  /** Light up everywhere like the pinned place, on the date and in the field being shown. */
+  alike: boolean;
+  /** How far up the globe sits from the middle, in pixels, to clear what is at the bottom. */
+  lift: number;
+  /** Read the pinned place out beside its pin, for when the timeline is not there to do it. */
+  readPin: boolean;
   /** Camera position, for persistence. */
   readonly cameraPosition: THREE.Vector3;
+  /** The same as a place and a zoom, which mean the same thing on another screen. */
+  readonly view: View;
   zoom(direction: 'in' | 'out'): void;
   resetView(): void;
+  /** Turns the globe to a view; the zoom stays as it is when none is given. */
+  goTo(view: Place & { zoom?: number }): void;
+  /** Turns the globe a step, in degrees. */
+  turn(lon: number, lat: number): void;
+  /** Where a point of the surface is on the page, or null while it is round the back. */
+  locate(place: Place): { x: number; y: number } | null;
+  /** Called when a point of the surface is clicked, tapped, or picked with Enter. */
+  onPick(fn: (place: Place) => void): void;
+  /** Called after every frame with the seconds since the last one. */
+  onFrame(fn: (dt: number) => void): void;
+  /** Asks for a frame. Setting any of the properties above already does. */
+  wake(): void;
+  setTerrain(terrain: Terrain): void;
+  setCountries(countries: Countries): void;
   dispose(): void;
 }
 
@@ -417,15 +488,27 @@ export interface GlobeOptions {
   starAmount?: number | undefined;
   height?: boolean | undefined;
   field?: FieldId | undefined;
+  month?: number | undefined;
+  place?: Place | null | undefined;
+  alike?: boolean | undefined;
+  /** Open on this view instead of `camera`; what a shared link asks for. */
+  view?: (Place & { zoom?: number }) | undefined;
+  /** Real heights, only when the sphere was built to be bent by them. */
+  elevation?: Elevation | undefined;
 }
 
-export function createGlobe(
+/** One texel, for a raster that has not arrived or is never going to. */
+const blankTexture = (format: THREE.PixelFormat, bytes: number[]) => {
+  const tex = new THREE.DataTexture(new Uint8Array(bytes), 1, 1, format);
+  tex.needsUpdate = true;
+  return tex;
+};
+
+export const createGlobe = (
   container: HTMLElement,
   field: Field,
-  terrain: Terrain,
-  elevation: Elevation,
   options: GlobeOptions = {},
-): Globe {
+): Globe => {
   const { tMin, tMax } = field.meta;
   const scene = new THREE.Scene();
 
@@ -436,8 +519,16 @@ export function createGlobe(
   // so the globe and the CSS legend are the same colours rather than merely similar ones. Nothing
   // is lost by skipping linear-space maths here, because nothing is lit.
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-  renderer.domElement.className = 'sky block h-full w-full touch-none';
-  container.appendChild(renderer.domElement);
+  const canvas = renderer.domElement;
+  canvas.className = 'sky block h-full w-full touch-none';
+  // A globe that can only be turned by dragging cannot be used without a mouse, so it takes the
+  // keyboard focus and says what the keys do.
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'application');
+  canvas.setAttribute('aria-label', 'Globe. Arrow keys turn it, plus and minus zoom, Enter picks the place in the middle.');
+  container.appendChild(canvas);
+
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
   const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
   if (options.camera) {
@@ -450,9 +541,7 @@ export function createGlobe(
   // OrbitControls damps rotation but applies each dolly immediately. Keep its target intact so
   // successive wheel, pinch and button inputs accumulate while the rendered view catches up.
   const view = camera.clone();
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.025;
+  const controls = new OrbitControls(camera, canvas);
   controls.rotateSpeed = 0.46;
   controls.minPolarAngle = POLAR_HARD;
   controls.maxPolarAngle = Math.PI - POLAR_HARD;
@@ -466,7 +555,7 @@ export function createGlobe(
   /** Target of the opening move, set when the viewport is measured. */
   let settledDist = 0;
   /** 0→1 across the opening move. Reaching 1 hands the distance back to the controls. */
-  let intro = 0;
+  let intro = calm.matches ? 1 : 0;
   /** Radial velocity carried by the rubber band, in world units per second. */
   let distVel = 0;
   /** The same, for the polar angle, in radians per second. */
@@ -477,7 +566,11 @@ export function createGlobe(
   // while it is running, so stopping it simply leaves the camera wherever it had reached.
   controls.addEventListener('start', () => {
     intro = 1;
+    flight = null;
   });
+
+  /** A turn under way, from one direction to another. */
+  let flight: { from: THREE.Vector3; to: THREE.Vector3; t: number; seconds: number } | null = null;
 
   // Palette textures are built once and kept; switching is a cross-fade between two of them.
   const rampTextures = new Map<string, THREE.DataTexture>();
@@ -499,8 +592,9 @@ export function createGlobe(
 
   const uniforms = {
     uField: { value: field.texture },
-    uTerrain: { value: terrain.texture },
-    uElev: { value: elevation.texture },
+    uTerrain: { value: blankTexture(THREE.RGFormat, [field.meta.terrain.flat, 0]) },
+    uTerrainOn: { value: 0 },
+    uElev: { value: options.elevation?.texture ?? blankTexture(THREE.RedFormat, [0]) },
     uExag: { value: 0 },
     uReliefFlat: { value: field.meta.terrain.flat / 255 },
     uReliefScale: { value: field.meta.terrain.scale / 255 },
@@ -522,6 +616,11 @@ export function createGlobe(
     uDaylight: { value: options.field === 'daylight' ? 1 : 0 },
     uDecl: { value: 0 },
     uRim: { value: 1 },
+    uReady: { value: 1 },
+    uAlike: { value: options.alike && options.place ? 1 : 0 },
+    uAlikeAt: { value: 0 },
+    uAlikeTol: { value: 0.01 },
+    uAlikeLand: { value: -1 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -552,15 +651,18 @@ export function createGlobe(
 
   let countries: Countries | null = null;
   let labels: Labels | null = null;
-  loadCountries(elevation.sampleAt)
-    .then((loaded) => {
-      countries = loaded;
-      loaded.setExaggeration(uniforms.uExag.value);
-      loaded.setResolution(viewW * pixelRatio, viewH * pixelRatio);
-      scene.add(loaded.lines);
-      labels = createLabels(container, loaded.anchors);
-    })
-    .catch((err) => console.error('country layer failed to load', err));
+
+  // The pin is DOM like the names are, and for the same reasons. The name and the numbers beside it
+  // are the timeline's to say, so the mark itself is only decoration to a screen reader.
+  const pin = document.createElement('div');
+  pin.className = 'pin';
+  pin.setAttribute('aria-hidden', 'true');
+  /** What the arrow keys aim with. */
+  const reticle = document.createElement('div');
+  reticle.className = 'reticle';
+  reticle.setAttribute('aria-hidden', 'true');
+  container.append(pin, reticle);
+  const pinPoint = new THREE.Vector3();
 
   const exposure = createExposure(field);
 
@@ -569,59 +671,132 @@ export function createGlobe(
   // ---------------------------------------------------------------------------------------------
   const raycaster = new THREE.Raycaster();
   const hitPoint = new THREE.Vector3();
-  const hoverLonLat = { lon: 0, lat: 0 };
   const pointer = new THREE.Vector2();
-  let hover: { lon: number; lat: number } | null = null;
-  let pointerActive = false;
-
-  /** Where on the page the readout belongs: the cursor, or the last tap. */
+  let hover: Place | null = null;
+  /** What the readout follows: nothing, the cursor, or the middle of the globe. */
+  let aiming: 'none' | 'cursor' | 'centre' = 'none';
   const hoverClient = { x: 0, y: 0 };
+
+  /**
+   * The point of the globe under a ray.
+   *
+   * Intersected analytically rather than against the mesh. `intersectObject` tests every triangle --
+   * there is no BVH on a plain Mesh -- so it cost a few thousand tests a frame at the old
+   * tessellation and over a million at the new one, for a shape whose intersection is a quadratic.
+   * Same maths as the auto-exposure sampler, and exact rather than tessellated.
+   */
+  const pointAt = (ndc: THREE.Vector2): Place | null => {
+    raycaster.setFromCamera(ndc, view);
+    const { origin: o, direction: d } = raycaster.ray;
+    const b = o.dot(d);
+    const disc = b * b - (o.dot(o) - 1);
+    const t = disc > 0 ? -b - Math.sqrt(disc) : -1; // near root: the hemisphere facing us
+    return t > 0 ? vec3ToLonLat(hitPoint.copy(d).multiplyScalar(t).add(o)) : null;
+  };
+
   const aim = (e: PointerEvent) => {
-    const r = renderer.domElement.getBoundingClientRect();
+    const r = canvas.getBoundingClientRect();
     pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     hoverClient.x = e.clientX;
     hoverClient.y = e.clientY;
-    pointerActive = true;
   };
+
   // A finger is not a hovering cursor: its moves are drags (they rotate the globe) and it "leaves"
-  // the moment it lifts, which would end the readout as it starts. So touch reads on a tap instead,
-  // and the reading stays until the next tap.
-  const TAP_SLOP_PX = 8;
-  const TAP_MAX_MS = 500;
-  const touches = new Map<number, { x: number; y: number; t: number; multi: boolean }>();
+  // the moment it lifts. So only a mouse or a pen gets the floating readout, and a tap does what a
+  // click does: it pins the place, and the timeline has room for everything the readout would say.
+  const pickers: ((place: Place) => void)[] = [];
+  const pick = (place: Place | null) => {
+    if (place) for (const fn of pickers) fn({ lon: place.lon, lat: place.lat });
+  };
+  const presses = new Map<number, { x: number; y: number; t: number; multi: boolean }>();
   const onPointerDown = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch') return;
+    if (e.button !== 0) return;
     // A second finger makes it a pinch, for every finger on the glass.
-    const multi = touches.size > 0;
-    if (multi) touches.forEach((t) => (t.multi = true));
-    touches.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), multi });
+    const multi = presses.size > 0;
+    if (multi) presses.forEach((p) => (p.multi = true));
+    presses.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), multi });
   };
   const onPointerUp = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch') return;
-    const down = touches.get(e.pointerId);
-    touches.delete(e.pointerId);
+    const down = presses.get(e.pointerId);
+    presses.delete(e.pointerId);
     if (!down || down.multi) return;
-    const tap =
-      Math.hypot(e.clientX - down.x, e.clientY - down.y) < TAP_SLOP_PX && performance.now() - down.t < TAP_MAX_MS;
-    if (tap) aim(e);
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= TAP_SLOP_PX) return;
+    if (performance.now() - down.t >= TAP_MAX_MS) return;
+    aim(e);
+    pick(pointAt(pointer));
+    // The timeline has the reading now. The floating one would only cover the pin just placed, so
+    // it waits for the mouse to go looking for another.
+    aiming = 'none';
+    wake();
   };
   const onPointerCancel = (e: PointerEvent) => {
-    touches.delete(e.pointerId);
+    presses.delete(e.pointerId);
   };
   const onPointerMove = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return;
     aim(e);
+    aiming = 'cursor';
+    wake();
   };
   const onPointerLeave = (e: PointerEvent) => {
-    if (e.pointerType === 'touch') return;
-    pointerActive = false;
-    hover = null;
+    if (e.pointerType === 'touch' || aiming !== 'cursor') return;
+    aiming = 'none';
+    wake();
   };
-  renderer.domElement.addEventListener('pointermove', onPointerMove);
-  renderer.domElement.addEventListener('pointerleave', onPointerLeave);
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
-  renderer.domElement.addEventListener('pointerup', onPointerUp);
-  renderer.domElement.addEventListener('pointercancel', onPointerCancel);
+  // Clicking the globe must not take the keyboard focus: the arrow keys would stop moving through
+  // the year and start turning the globe, for somebody who only meant to drag it. What had the
+  // focus still loses it, as it would on any other click on the page.
+  const onMouseDown = (e: MouseEvent) => {
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  };
+  const onFocus = () => {
+    aiming = 'centre';
+    wake();
+  };
+  const onBlur = () => {
+    if (aiming === 'centre') aiming = 'none';
+    wake();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Steps shrink as you get closer, so one press always moves the picture about as far.
+    const step = (e.shiftKey ? 24 : 8) / Math.max(api.view.zoom, 1);
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, step],
+      ArrowDown: [0, -step],
+    };
+    const move = moves[e.key];
+    if (move) api.turn(...move);
+    else if (e.key === 'Enter') pick(centre());
+    else return;
+    aiming = move ? 'centre' : 'none';
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const onRestored = () => {
+    revision++;
+    wake();
+  };
+  const listeners = [
+    ['pointermove', onPointerMove],
+    ['pointerleave', onPointerLeave],
+    ['pointerdown', onPointerDown],
+    ['pointerup', onPointerUp],
+    ['pointercancel', onPointerCancel],
+    ['mousedown', onMouseDown],
+    ['focus', onFocus],
+    ['blur', onBlur],
+    ['keydown', onKeyDown],
+    ['webglcontextrestored', onRestored],
+  ] as [string, EventListener][];
+  for (const [type, fn] of listeners) canvas.addEventListener(type, fn);
+  // OrbitControls answers a wheel or a drag by moving the camera; this is how the loop hears of it.
+  const wakers = ['pointerdown', 'pointerup', 'wheel', 'touchmove'];
+  const onInput = () => wake();
+  for (const type of wakers) canvas.addEventListener(type, onInput, { passive: true });
 
   // ---------------------------------------------------------------------------------------------
   // resize + loop
@@ -643,6 +818,7 @@ export function createGlobe(
     renderer.setSize(w, h, false);
     view.aspect = w / h;
     view.updateProjectionMatrix();
+    applyLift();
     focalLength = h / (2 * Math.tan(THREE.MathUtils.degToRad(view.fov / 2)));
     const radius = Math.min(w, h) * OPENING_FILL / 2;
     const distance = intro < 1 ? settledDist : camera.position.length();
@@ -660,13 +836,63 @@ export function createGlobe(
       // A saved view can be partway through the intro or beyond the new viewport's zoom stops.
       settledDist = THREE.MathUtils.clamp(camera.position.length(), DIST_MIN, maxDistance);
     }
+    // Resizing cleared the canvas, and the next frame is one too late to not show it.
+    if (drawn.length > 0) draw();
+    wake();
   };
-  const observer = new ResizeObserver(resize);
-  observer.observe(container);
-  resize();
 
+  /** The lift in force, eased toward the one asked for. */
+  let lift = 0;
+  /**
+   * Moves the picture up without moving the camera, by asking for a window onto a taller one. The
+   * projection matrix carries it, so names, rays and the auto-exposure all follow of themselves.
+   */
+  const applyLift = () => {
+    if (lift === 0) view.clearViewOffset();
+    else view.setViewOffset(viewW, viewH, 0, lift, viewW, viewH);
+    view.updateProjectionMatrix();
+    canvas.style.setProperty('--lift', `${lift}px`);
+  };
+
+  // --- drawing on demand -------------------------------------------------------------------------
   let raf = 0;
-  let last = performance.now();
+  /** True while the loop is asleep, when the time since the last frame means nothing. */
+  let asleep = true;
+  let last = 0;
+  /** Bumped by whatever changes the picture without changing a number: a texture, new geometry. */
+  let revision = 0;
+  /** What the last picture was made of. */
+  let drawn: number[] = [];
+  const frames: ((dt: number) => void)[] = [];
+  const wake = () => {
+    raf ||= requestAnimationFrame(tick);
+  };
+  const draw = () => renderer.render(scene, view);
+
+  /** Every number the picture depends on. Two equal lists are two identical pictures. */
+  const ingredients = () => [
+    revision,
+    viewW,
+    viewH,
+    lift,
+    ...view.position.toArray(),
+    ...view.quaternion.toArray(),
+    api.starAmount,
+    Number(api.borders),
+    Number(material.transparent),
+    uniforms.uRampA.value.id,
+    uniforms.uRampB.value.id,
+    ...uniforms.uSea.value.toArray(),
+    ...Object.values(uniforms).flatMap(({ value }) => (typeof value === 'number' ? [value] : [])),
+  ];
+
+  const settledDirection = new THREE.Vector3();
+  const centre = () => vec3ToLonLat(settledDirection.copy(view.position).normalize());
+
+  /** Distance for a zoom, 1 being the whole globe fitted. It is height above the ground that scales. */
+  const distanceFor = (zoom: number) =>
+    THREE.MathUtils.clamp(1 + (fitDistance - 1) / zoom, DIST_MIN, maxDistance);
+
   let elapsed = 0;
   let modeBlend = options.relative === false ? 0 : 1; // eased: 0 = absolute, 1 = relative
   const specs = fieldSpecs(field, field.meta.months);
@@ -674,9 +900,11 @@ export function createGlobe(
   let paletteBlend = 1; // eased 0→1 from paletteFrom to paletteTo
   const shown: TempWindow = { lo: spec.min, hi: spec.max };
   exposure.reset(spec);
+  /** What the auto-exposure and the names were last worked out for. */
+  let measured: number[] = [];
 
-  const api: Globe = {
-    month: 0,
+  const target: Globe = {
+    month: options.month ?? 0,
     field: spec.id,
     get spec() {
       return spec;
@@ -705,16 +933,61 @@ export function createGlobe(
     get hoverClient() {
       return hoverClient;
     },
+    place: options.place ?? null,
+    alike: options.alike ?? false,
+    lift: 0,
+    readPin: false,
     get cameraPosition() {
       return camera.position;
+    },
+    get view() {
+      const d = Math.max(camera.position.length(), 1.001);
+      return { ...vec3ToLonLat(camera.position.clone().normalize()), zoom: (fitDistance - 1) / (d - 1) };
+    },
+    goTo({ lon, lat, zoom }) {
+      intro = 1;
+      if (zoom) camera.position.setLength(distanceFor(zoom));
+      fly(lon, lat, FLIGHT_SECONDS);
+    },
+    turn(lon, lat) {
+      // From where the last step was headed, or quick presses would each cut the one before short.
+      const from = vec3ToLonLat(flight ? flight.to : camera.position.clone().normalize());
+      fly(from.lon + lon, from.lat + lat, STEP_SECONDS);
+    },
+    locate({ lon, lat }) {
+      lonLatToVec3(lon, lat, 1, pinPoint);
+      // Past the horizon once the angle to the camera is wider than the tangent's.
+      if (pinPoint.dot(view.position) < 1) return null;
+      pinPoint.project(view);
+      return { x: (pinPoint.x * 0.5 + 0.5) * viewW, y: (0.5 - pinPoint.y * 0.5) * viewH };
+    },
+    onPick: (fn) => void pickers.push(fn),
+    onFrame: (fn) => void frames.push(fn),
+    wake,
+    setTerrain(terrain) {
+      uniforms.uTerrain.value.dispose();
+      uniforms.uTerrain.value = terrain.texture;
+      revision++;
+      wake();
+    },
+    setCountries(loaded) {
+      countries = loaded;
+      loaded.setExaggeration(uniforms.uExag.value);
+      loaded.setResolution(viewW * pixelRatio, viewH * pixelRatio);
+      scene.add(loaded.lines);
+      labels = createLabels(container, loaded.anchors);
+      revision++;
+      wake();
     },
     zoom(direction) {
       intro = 1;
       if (direction === 'in') controls.dollyIn(0.84);
       else controls.dollyOut(0.84);
+      wake();
     },
     resetView() {
       intro = 1;
+      flight = null;
       distVel = polarVel = 0;
       // Flush any damping left by a flick before restoring the opening direction.
       controls.enableDamping = false;
@@ -723,15 +996,15 @@ export function createGlobe(
       lonLatToVec3(OPENING_LON, OPENING_LAT, fitDistance, camera.position);
       controls.update();
       view.position.copy(camera.position);
+      wake();
     },
     dispose() {
       cancelAnimationFrame(raf);
       observer.disconnect();
-      renderer.domElement.removeEventListener('pointermove', onPointerMove);
-      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
+      for (const [type, fn] of listeners) canvas.removeEventListener(type, fn);
+      for (const type of wakers) canvas.removeEventListener(type, onInput);
+      pin.remove();
+      reticle.remove();
       controls.dispose();
       sphere.geometry.dispose();
       material.dispose();
@@ -740,17 +1013,38 @@ export function createGlobe(
       labels?.dispose();
       countries?.dispose();
       renderer.dispose();
-      renderer.domElement.remove();
+      canvas.remove();
     },
   };
+  // Every setting is a plain property to the outside, and setting one to something new is all it
+  // takes to be drawn: there is no second call to forget.
+  const api = new Proxy(target, {
+    set: (on, key, value) => {
+      if (Reflect.get(on, key) !== value) wake();
+      return Reflect.set(on, key, value);
+    },
+  });
+
+  const fly = (lon: number, lat: number, seconds: number) => {
+    // Short of the poles, where the camera has no way up and the spring would push it back anyway.
+    const limit = 90 - THREE.MathUtils.radToDeg(POLAR_SOFT) - 0.5;
+    const to = lonLatToVec3(lon, THREE.MathUtils.clamp(lat, -limit, limit), 1);
+    intro = 1;
+    flight = { from: camera.position.clone().normalize(), to, t: calm.matches ? 1 : 0, seconds };
+    wake();
+  };
+
+  /** Moves toward a value by a fraction, and arrives instead of creeping up on it for ever. */
+  const approach = (from: number, to: number, k: number) =>
+    Math.abs(to - from) < 1e-3 ? to : from + (to - from) * k;
 
   const tick = (now: number) => {
-    raf = requestAnimationFrame(tick);
+    raf = 0;
     // Clamped because requestAnimationFrame is suspended while the tab is backgrounded, and the
-    // first frame back would otherwise arrive with a dt of many seconds.
-    const dt = Math.min((now - last) / 1000, 0.1);
+    // first frame back would otherwise arrive with a dt of many seconds. The first frame after a
+    // rest has no frame before it to measure from.
+    const dt = asleep ? 1 / 60 : Math.min((now - last) / 1000, 0.1);
     last = now;
-    elapsed += dt;
     const ease = 1 - Math.exp(-dt / MODE_TAU);
 
     // Palette changes start a fresh cross-fade from whatever is currently on screen.
@@ -779,15 +1073,34 @@ export function createGlobe(
 
     uniforms.uMonth.value = api.month;
     uniforms.uDecl.value = solarDeclination(monthToDayOfYear(api.month, field.meta.months));
-    uniforms.uRelief.value += ((api.relief ? 1 : 0) - uniforms.uRelief.value) * ease;
-    uniforms.uOcean.value += ((api.ocean ? 1 : 0) - uniforms.uOcean.value) * ease;
+    uniforms.uRelief.value = approach(uniforms.uRelief.value, api.relief ? 1 : 0, ease);
+    uniforms.uOcean.value = approach(uniforms.uOcean.value, api.ocean ? 1 : 0, ease);
+    if (uniforms.uTerrain.value.image.width > 1) {
+      uniforms.uTerrainOn.value = approach(uniforms.uTerrainOn.value, 1, ease);
+    }
+    const ready = spec.id === 'daylight' || field.ready(api.month);
+    uniforms.uReady.value = approach(uniforms.uReady.value, ready ? 1 : 0, ready ? ease : 1);
+
+    // What the pinned place is like right now is what everywhere else is held against.
+    const lit = api.alike && api.place !== null && ready;
+    uniforms.uAlike.value = approach(uniforms.uAlike.value, lit ? 1 : 0, ease);
+    if (lit) {
+      const here = field.sampleAt(api.place!.lon, api.place!.lat, api.month);
+      const daylight = spec.id === 'daylight';
+      const range = spec.max - spec.min;
+      const value = daylight ? dayLength(api.place!.lat, uniforms.uDecl.value) : here.celsius;
+      uniforms.uAlikeAt.value = (value - spec.min) / range;
+      uniforms.uAlikeTol.value = (daylight ? ALIKE_HOURS : ALIKE_CELSIUS) / range;
+      uniforms.uAlikeLand.value = daylight ? -1 : Number(here.isLand);
+    }
     // Blue and grey cross-fade into each other, but while the sea is still fully colour-mapped the
     // tone is snapped instead: fading the sea out while its destination drifts would show a colour
     // that is neither of the two on offer.
     seaTarget.fromArray(SEA_TONES[isSeaTone(api.seaTone) ? api.seaTone : 'blue']);
     if (uniforms.uOcean.value > 0.999) uniforms.uSea.value.copy(seaTarget);
+    else if (uniforms.uSea.value.distanceTo(seaTarget) < 1e-3) uniforms.uSea.value.copy(seaTarget);
     else uniforms.uSea.value.lerp(seaTarget, ease);
-    uniforms.uGlass.value += ((api.seaTone === 'glass' ? 1 : 0) - uniforms.uGlass.value) * ease;
+    uniforms.uGlass.value = approach(uniforms.uGlass.value, api.seaTone === 'glass' ? 1 : 0, ease);
     // Blending both faces of the sphere is a second full pass over it, so the material only goes
     // two-sided while some glass is showing, or is about to.
     const glassy =
@@ -798,13 +1111,36 @@ export function createGlobe(
       material.side = glassy ? THREE.DoubleSide : THREE.FrontSide;
       material.needsUpdate = true;
     }
-    uniforms.uExag.value += ((api.height ? MAX_EXAGGERATION : 0) - uniforms.uExag.value) * ease;
+    const exag = api.height ? MAX_EXAGGERATION : 0;
+    uniforms.uExag.value = Math.abs(exag - uniforms.uExag.value) < 1e-5 ? exag : uniforms.uExag.value + (exag - uniforms.uExag.value) * ease;
     // The outlines have to climb with the ground, or a raised Himalaya swallows the borders across
     // it. Only while the displacement is actually moving; `setExaggeration` no-ops once settled.
     countries?.setExaggeration(uniforms.uExag.value);
     stars.setAmount(api.starAmount);
-    stars.update(elapsed);
-    if (countries) countries.lines.visible = api.borders;
+    if (countries) {
+      countries.lines.visible = api.borders;
+      // White borders over a darkened globe would outshine the places that are lit.
+      countries.setOpacity(1 - 0.55 * uniforms.uAlike.value);
+    }
+
+    if (flight) {
+      flight.t = Math.min(1, flight.t + dt / flight.seconds);
+      const k = flight.t * flight.t * (3 - 2 * flight.t);
+      const angle = flight.from.angleTo(flight.to);
+      const length = camera.position.length();
+      if (angle > 1e-6) {
+        camera.position
+          .copy(flight.from)
+          .multiplyScalar(Math.sin((1 - k) * angle))
+          .addScaledVector(flight.to, Math.sin(k * angle))
+          .setLength(length);
+      }
+      if (flight.t === 1) flight = null;
+    }
+    // The glide after a flick, as a fraction per sixtieth of a second. Without the exponent it is a
+    // fraction per frame, and a 120 Hz screen stops the globe in half the time.
+    controls.enableDamping = !calm.matches;
+    controls.dampingFactor = 1 - (1 - 0.025) ** (dt * 60);
     controls.update();
 
     if (intro < 1) {
@@ -816,8 +1152,9 @@ export function createGlobe(
       // camera back out of the globe, negative pulls it back in from the void.
       const d = camera.position.length();
       const over = d < DIST_MIN ? DIST_MIN - d : d > maxDistance ? maxDistance - d : 0;
+      const springD = calm.matches ? SPRING_D_CALM : SPRING_D;
       if (over !== 0 || Math.abs(distVel) > 1e-4) {
-        distVel += (over * SPRING_K - distVel * SPRING_D) * dt;
+        distVel += (over * SPRING_K - distVel * springD) * dt;
         camera.position.setLength(
           THREE.MathUtils.clamp(d + distVel * dt, controls.minDistance, controls.maxDistance),
         );
@@ -829,7 +1166,7 @@ export function createGlobe(
       const hi = Math.PI - POLAR_SOFT;
       const overPhi = orbit.phi < lo ? lo - orbit.phi : orbit.phi > hi ? hi - orbit.phi : 0;
       if (overPhi !== 0 || Math.abs(polarVel) > 1e-4) {
-        polarVel += (overPhi * SPRING_K - polarVel * SPRING_D) * dt;
+        polarVel += (overPhi * SPRING_K - polarVel * springD) * dt;
         orbit.phi = THREE.MathUtils.clamp(
           orbit.phi + polarVel * dt,
           POLAR_HARD,
@@ -840,22 +1177,34 @@ export function createGlobe(
       }
 
       // Interpolate in log distance like the intro, with the same glide at any frame rate.
-      const target = camera.position.length();
-      const ratio = view.position.length() / target;
+      const ratio = view.position.length() / camera.position.length();
       view.position.copy(camera.position);
-      if (Math.abs(ratio - 1) > 1e-5) view.position.multiplyScalar(ratio ** Math.exp(-dt / ZOOM_TAU));
+      if (Math.abs(ratio - 1) > 1e-4 && !calm.matches) view.position.multiplyScalar(ratio ** Math.exp(-dt / ZOOM_TAU));
     }
     view.quaternion.copy(camera.quaternion);
     view.updateMatrixWorld();
 
-    modeBlend += ((api.relative ? 1 : 0) - modeBlend) * ease;
+    const toGo = api.lift - lift;
+    const nextLift = calm.matches || Math.abs(toGo) < 0.25 ? api.lift : lift + toGo * (1 - Math.exp(-dt / LIFT_TAU));
+    if (nextLift !== lift) {
+      lift = nextLift;
+      applyLift();
+    }
+
+    modeBlend = approach(modeBlend, api.relative ? 1 : 0, ease);
 
     // Skip the measurement only when relative mode is both off and fully faded out; keeping it
     // running the instant the toggle flips means the window is already converging as it fades in.
-    if (modeBlend > 0.001 || api.relative) {
-      const measured = exposure.update(view, api.month, dt, spec, !api.ocean);
-      shown.lo = spec.min + (measured.lo - spec.min) * modeBlend;
-      shown.hi = spec.max + (measured.hi - spec.max) * modeBlend;
+    // And skip it when it has settled on a view that has not moved since: 1344 rays to learn nothing.
+    const seen = [...view.position.toArray(), lift, viewW, viewH, api.month, Number(api.ocean), Number(ready), Number(spec.id === 'daylight')];
+    const moved = seen.some((v, i) => Math.abs(v - (measured[i] ?? Infinity)) > 1e-6);
+    if (moved) measured = seen;
+    const metering = ready && (modeBlend > 0 || api.relative);
+    if (modeBlend > 0 || api.relative) {
+      if (metering && (moved || !exposure.settled)) exposure.update(view, api.month, dt, spec, !api.ocean);
+      const { lo, hi } = exposure.window;
+      shown.lo = spec.min + (lo - spec.min) * modeBlend;
+      shown.hi = spec.max + (hi - spec.max) * modeBlend;
     } else {
       shown.lo = spec.min;
       shown.hi = spec.max;
@@ -867,34 +1216,62 @@ export function createGlobe(
     uniforms.uZero.value = zeroPosition(shown.lo, shown.hi, spec.pivot);
 
     const radius = Math.round(focalLength / Math.sqrt(view.position.lengthSq() - 1));
-    labels?.update(view, viewW, viewH, radius, api.labels);
+    labels?.update(view, viewW, viewH, viewH / 2 - lift, radius, api.labels);
 
-    if (pointerActive) {
-      // Intersected analytically rather than against the mesh. `intersectObject` tests every
-      // triangle -- there is no BVH on a plain Mesh -- so it cost a few thousand tests a frame at
-      // the old tessellation and over a million at the new one, for a shape whose intersection is
-      // a quadratic. Same maths as the auto-exposure sampler, and exact rather than tessellated.
-      raycaster.setFromCamera(pointer, view);
-      const o = raycaster.ray.origin;
-      const d = raycaster.ray.direction;
-      const b = o.dot(d);
-      const disc = b * b - (o.dot(o) - 1);
-      const t = disc > 0 ? -b - Math.sqrt(disc) : -1; // near root: the hemisphere facing us
-      if (t > 0) {
-        hover = vec3ToLonLat(hitPoint.copy(d).multiplyScalar(t).add(o), hoverLonLat);
-      } else {
-        hover = null;
-      }
+    const spot = api.place && target.locate(api.place);
+    pin.dataset.on = String(spot !== null && api.place !== null);
+    if (spot) pin.style.transform = `translate(${spot.x.toFixed(1)}px, ${spot.y.toFixed(1)}px)`;
+
+    hover = null;
+    if (aiming === 'cursor') hover = pointAt(pointer);
+    else if (aiming === 'centre') {
+      hover = centre();
+      hoverClient.x = viewW / 2;
+      hoverClient.y = viewH / 2 - lift;
     }
+    // Also with the mouse out over the sky, where it is not reading anything itself.
+    if (!hover && api.readPin && spot) {
+      hover = api.place;
+      hoverClient.x = spot.x;
+      hoverClient.y = spot.y;
+    }
+    reticle.dataset.on = String(aiming === 'centre');
+    if (aiming === 'centre') reticle.style.transform = `translate(${hoverClient.x}px, ${hoverClient.y}px)`;
 
     // The halo is behind the canvas pixels, never blended into the data ramp.
     if (radius !== skyRadius) {
       skyRadius = radius;
-      renderer.domElement.style.setProperty('--radius', `${radius}px`);
+      canvas.style.setProperty('--radius', `${radius}px`);
     }
-    renderer.render(scene, view);
+
+    // The stars twinkle while the picture is moving anyway and hold still when it is not. Keeping a
+    // whole globe redrawn sixty times a second for a flicker of a seventh, once every ten seconds,
+    // was most of what this page used to cost.
+    const made = ingredients();
+    const changed = made.length !== drawn.length || made.some((v, i) => v !== drawn[i]);
+    if (changed) {
+      drawn = made;
+      if (!calm.matches) elapsed += dt;
+      stars.update(elapsed);
+      draw();
+    }
+
+    asleep = false;
+    for (const fn of frames) fn(dt);
+    if (changed || intro < 1 || flight || (metering && !exposure.settled)) wake();
+    asleep = raf === 0;
   };
-  raf = requestAnimationFrame(tick);
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(container);
+  resize();
+  if (options.view) {
+    const { lon, lat, zoom } = options.view;
+    settledDist = distanceFor(zoom ?? 1);
+    lonLatToVec3(lon, lat, settledDist, camera.position);
+    view.position.copy(camera.position);
+  }
+  field.onMonth(wake);
 
   return api;
-}
+};

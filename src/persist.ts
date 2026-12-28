@@ -7,6 +7,8 @@
  */
 
 import type { SeaTone } from './globe';
+import type { Place } from './place';
+import { today } from './calendar';
 
 const KEY = 'worldtemp.state.v1';
 
@@ -30,12 +32,21 @@ export interface SavedState {
   starAmount: number;
   height: boolean;
   field: 'temperature' | 'daylight';
+  /** The pinned place, or null when there is none. */
+  place: Place | null;
+  /** Whether everywhere like the pinned place is lit up. */
+  alike: boolean;
 }
 
 const isFiniteTriple = (v: unknown): v is [number, number, number] =>
   Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 
-export function loadState(): Partial<SavedState> | null {
+const isPlace = (v: unknown): v is Place => {
+  const { lon, lat } = (v ?? {}) as Partial<Place>;
+  return Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon!) <= 180 && Math.abs(lat!) <= 90;
+};
+
+export const loadState = (): Partial<SavedState> | null => {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
@@ -58,29 +69,21 @@ export function loadState(): Partial<SavedState> | null {
       // Stars were once only on or off. A saved "off" is still a clear wish, so it carries over.
       if ((parsed as { stars?: unknown }).stars === false) parsed.starAmount = 0;
     }
+    if (!isPlace(parsed.place)) delete parsed.place;
+    parsed.alike = parsed.alike === true;
     return parsed;
   } catch {
     return null;
   }
-}
+};
 
-export function saveState(state: SavedState): void {
+export const saveState = (state: SavedState): void => {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
     /* private window, quota, or site data blocked — persistence is a nicety, not a requirement */
   }
-}
+};
 
-export function clearState(): void {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    /* as above */
-  }
-}
-
-/** Today, as `YYYY-MM-DD`. */
-export function todayStamp(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+/** Today where the visitor is, as `YYYY-MM-DD`. */
+export const todayStamp = (): string => today().toISOString().slice(0, 10);

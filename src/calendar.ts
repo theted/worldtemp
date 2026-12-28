@@ -17,7 +17,7 @@ const MID_MONTH_DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
  * makes month 0.5 land near 1 February, not 16 January. Interpolating between mid-month anchors is
  * what makes the scrub legible: the reader can see the globe is between two samples.
  */
-export function monthToDayOfYear(month: number, months: number): number {
+export const monthToDayOfYear = (month: number, months: number): number => {
   const m = ((month % months) + months) % months;
   const i0 = Math.floor(m);
   const i1 = (i0 + 1) % months;
@@ -28,7 +28,7 @@ export function monthToDayOfYear(month: number, months: number): number {
   if (d1 < d0) d1 += 365;
 
   return ((Math.round(d0 + (d1 - d0) * f) - 1) % 365) + 1;
-}
+};
 
 /**
  * Renders the continuous month position as an approximate calendar date.
@@ -36,11 +36,23 @@ export function monthToDayOfYear(month: number, months: number): number {
  * Shares `monthToDayOfYear` with the sun times, so the sunrise shown under the cursor is always the
  * sunrise for the date printed beside the scrubber — the two cannot drift apart.
  */
-export function monthToDateLabel(month: number, months: number, labels: string[]): string {
-  const date = new Date(Date.UTC(2001, 0, 1)); // 2001 is not a leap year
-  date.setUTCDate(monthToDayOfYear(month, months));
+export const monthToDateLabel = (month: number, months: number, labels: string[]): string =>
+  dayToDateLabel(monthToDayOfYear(month, months), labels);
+
+/** A day of the year as a date, `28 Dec`. */
+export const dayToDateLabel = (dayOfYear: number, labels: string[]): string => {
+  const date = new Date(Date.UTC(2001, 0, dayOfYear)); // 2001 is not a leap year
   return `${date.getUTCDate()} ${labels[date.getUTCMonth()] ?? ''}`;
-}
+};
+
+/**
+ * Today where the visitor is, as the UTC date `dateToMonth` expects.
+ *
+ * Reading the clock in UTC instead opens the globe on tomorrow for an evening in California, and on
+ * yesterday for the first hours of a morning in Europe.
+ */
+export const today = (now = new Date()): Date =>
+  new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 
 /**
  * Today's date as a continuous month position — the inverse of `monthToDateLabel`.
@@ -49,7 +61,7 @@ export function monthToDateLabel(month: number, months: number, labels: string[]
  * actually in. Since a monthly mean is centred mid-month, a date in late August sits most of the
  * way from the August sample toward the September one, not at "August".
  */
-export function dateToMonth(date: Date, months: number): number {
+export const dateToMonth = (date: Date, months: number): number => {
   const year = date.getUTCFullYear();
   const dayOfYear =
     Math.floor(
@@ -64,4 +76,4 @@ export function dateToMonth(date: Date, months: number): number {
     if (d >= d0 && d <= d1) return i + (d - d0) / (d1 - d0);
   }
   return 0;
-}
+};

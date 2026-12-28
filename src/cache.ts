@@ -1,7 +1,7 @@
 /**
  * A generation-keyed cache for the baked rasters, so a reload costs no download.
  *
- * The app fetches about 19 MB of PNG on every start, and none of it changes between reloads — only
+ * The app needs about 10 MB of PNG on every start, and none of it changes between reloads — only
  * between *builds*. The Cache Storage API is the right shelf for that: unlike `localStorage` it
  * holds `Response` objects, so a hit skips the network and hands `createImageBitmap` exactly what
  * the network would have.
@@ -17,9 +17,9 @@
 const PREFIX = 'worldtemp-data-';
 
 let store: Cache | null = null;
+let opening: Promise<boolean> | null = null;
 
-/** Opens the cache for this build and drops every older one. Returns whether caching is on. */
-export async function initDataCache(version: string): Promise<boolean> {
+const open = async (version: string): Promise<boolean> => {
   // Cache Storage needs a secure context; it is simply absent over plain http on a LAN address.
   if (typeof caches === 'undefined' || !version) return false;
   try {
@@ -32,20 +32,29 @@ export async function initDataCache(version: string): Promise<boolean> {
     // A private window, a full disk, or a browser with storage disabled. Not worth failing over.
     return false;
   }
-}
+};
+
+/**
+ * Opens the cache for this build and drops every older one. Returns whether caching is on.
+ *
+ * The page and the decoding worker each hold their own copy of this module, so each opens the
+ * cache once; asking again is free.
+ */
+export const initDataCache = (version: string): Promise<boolean> => (opening ??= open(version));
 
 /** Fetches through the cache when there is one, and straight from the network when there is not. */
-export async function dataFetch(url: string): Promise<Response> {
+export const dataFetch = async (url: string): Promise<Response> => {
   if (!store) return fetch(url);
   try {
     const hit = await store.match(url);
     if (hit) return hit;
     const res = await fetch(url);
     // Cloned before the body is read, and only stored when the fetch actually succeeded — caching a
-    // 404 would survive the fix that made it a 200.
-    if (res.ok) await store.put(url, res.clone());
+    // 404 would survive the fix that made it a 200. Not waited for: the picture should not be held
+    // up by the disk, and a write that fails only costs a download next time.
+    if (res.ok) store.put(url, res.clone()).catch(() => {});
     return res;
   } catch {
     return fetch(url);
   }
-}
+};
